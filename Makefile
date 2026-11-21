@@ -1,0 +1,40 @@
+.PHONY: help up down poll stream backfill clean-data join train dashboard test lint fmt
+
+help:  ## List commands
+	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
+
+up:  ## Start Kafka + Postgres
+	docker compose up -d
+
+down:  ## Stop Kafka + Postgres
+	docker compose down
+
+poll:  ## Speed layer: run the GDELT poller
+	uv run python -m news_and_bias.ingest.poller
+
+stream:  ## Speed layer: run the Spark streaming job
+	uv run python -m news_and_bias.stream.handler
+
+backfill:  ## Batch layer: pull historical GDELT + NOAA into raw storage
+	uv run python -m news_and_bias.batch.backfill
+
+clean-data:  ## Batch layer: raw -> cleaned Parquet
+	uv run python -m news_and_bias.batch.clean
+
+join:  ## Batch layer: GDELT x NOAA join + historical aggregates
+	uv run python -m news_and_bias.batch.join
+
+train:  ## Batch layer: train and save the model
+	uv run python -m news_and_bias.batch.train
+
+dashboard:  ## Serving layer: run the Streamlit dashboard
+	uv run streamlit run dashboard/app.py
+
+test:  ## Run tests
+	uv run pytest || [ $$? -eq 5 ]
+
+lint:  ## Check style
+	uv run ruff check . && uv run ruff format --check .
+
+fmt:  ## Auto-fix style
+	uv run ruff check --fix . && uv run ruff format .
