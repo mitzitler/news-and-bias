@@ -41,6 +41,32 @@ make test
 
 Run `make help` to see every command.
 
+## Historical flood sample
+
+With Python and Spark set up, run these commands from the repository root. The example downloads
+two UTC days of public GDELT archives plus NOAA's corresponding annual Storm Events Details file.
+
+```bash
+make backfill ARGS="--start 2025-07-05 --end 2025-07-06"
+make clean-data
+make join ARGS="--start 2025-07-05 --end 2025-07-06"
+```
+
+The date bounds are inclusive. `DATA_ROOT` defaults to `./data`. Clean Parquet tables under
+`clean/gdelt/` and `clean/noaa/` keep article URLs and NOAA event IDs for drill-down. The joined
+table is under `curated/flood_coverage/2025-07-05_2025-07-06/` relative to `DATA_ROOT`.
+
+- The join uses U.S. state and UTC day. It assigns NOAA Flood and Flash Flood records to their
+  start day and GDELT articles to their GKG timestamp day. It retains every NOAA state-day.
+- GDELT flood tags and state mentions produce candidate coverage. A tag and state can be mentioned
+  in different parts of an article. An article can contribute once per mentioned state and day.
+- `article_count` is the distinct URL count for days with all 96 GDELT files. `observed_article_count`
+  is a partial count when only some files are available. Missing days remain null. A complete day
+  with zero matches means this search found no articles in the monitored feed.
+
+Field references are the [GDELT GKG codebook](https://data.gdeltproject.org/documentation/GDELT-Global_Knowledge_Graph_Codebook-V2.pdf)
+and [NOAA bulk CSV guide](https://www.ncei.noaa.gov/pub/data/swdi/stormevents/csvfiles/Storm-Data-Bulk-csv-Format.pdf).
+
 ## Where to start
 
 1. Read `notebooks/gdelt_noaa_exploration.ipynb` for what the data looks like.

@@ -1,0 +1,122 @@
+"""Parse the flood fields shared by the batch job and a future Kafka producer."""
+
+import re
+from collections.abc import Iterator, Mapping
+from datetime import UTC, datetime, timedelta, timezone
+from decimal import Decimal
+from io import BytesIO, TextIOWrapper
+from urllib.parse import urldefrag, urlsplit
+from zipfile import ZipFile
+
+STATE_CODES = dict(
+    item.split(":", 1)
+    for item in (
+        "ALABAMA:AL,ALASKA:AK,ARIZONA:AZ,ARKANSAS:AR,CALIFORNIA:CA,COLORADO:CO,"
+        "CONNECTICUT:CT,DELAWARE:DE,DISTRICT OF COLUMBIA:DC,FLORIDA:FL,GEORGIA:GA,"
+        "HAWAII:HI,IDAHO:ID,ILLINOIS:IL,INDIANA:IN,IOWA:IA,KANSAS:KS,KENTUCKY:KY,"
+        "LOUISIANA:LA,MAINE:ME,MARYLAND:MD,MASSACHUSETTS:MA,MICHIGAN:MI,MINNESOTA:MN,"
+        "MISSISSIPPI:MS,MISSOURI:MO,MONTANA:MT,NEBRASKA:NE,NEVADA:NV,NEW HAMPSHIRE:NH,"
+        "NEW JERSEY:NJ,NEW MEXICO:NM,NEW YORK:NY,NORTH CAROLINA:NC,NORTH DAKOTA:ND,"
+        "OHIO:OH,OKLAHOMA:OK,OREGON:OR,PENNSYLVANIA:PA,RHODE ISLAND:RI,"
+        "SOUTH CAROLINA:SC,SOUTH DAKOTA:SD,TENNESSEE:TN,TEXAS:TX,UTAH:UT,VERMONT:VT,"
+        "VIRGINIA:VA,WASHINGTON:WA,WEST VIRGINIA:WV,WISCONSIN:WI,WYOMING:WY"
+    ).split(",")
+)
+US_POSTAL_CODES = frozenset(STATE_CODES.values())
+NOAA_FLOOD_TYPES = ("Flood", "Flash Flood")
+FLOOD_THEME_PREFIXES = ("NATURAL_DISASTER_FLOOD", "NATURAL_DISASTER_FLASH_FLOOD")
+
+
+def flood_themes(themes: str) -> set[str]:
+    """Accept the legacy themes or V2 themes with appended character offsets."""
+    tags = {entry.split(",", 1)[0].strip() for entry in themes.split(";")}
+    return {tag for tag in tags if tag.startswith(FLOOD_THEME_PREFIXES)}
+
+
+def us_states(locations: str) -> set[str]:
+    """Read state codes from V2Locations, including places with a # in the name."""
+    states = set()
+    for location in locations.split(";"):
+        fields = location.rsplit("#", 7)
+        if len(fields) != 8 or fields[1] != "US":
+            continue
+        admin = fields[2]
+        if admin.startswith("US") and admin[2:] in US_POSTAL_CODES:
+            states.add(admin[2:])
+    return states
+
+
+def parse_gkg_line(line: str) -> Iterator[tuple[datetime, str, str, str]]:
+    """Yield (GDELT UTC time, state, article URL, hostname) per article-state."""
+    fields = line.rstrip("\r\n").split("\t")
+    if len(fields) != 27 or fields[2] != "1":  # GKG web-source collection
+        return
+    if not flood_themes(fields[7] or fields[8]):
+        return
+    states = us_states(fields[10])
+    if not states:
+        return
+    try:
+        url = urldefrag(fields[4].strip()).url
+        parsed_url = urlsplit(url)
+        seen_at = datetime.strptime(fields[1], "%Y%m%d%H%M%S").replace(tzinfo=UTC)
+        hostname = parsed_url.hostname
+    except ValueError:
+        return
+    if parsed_url.scheme in {"http", "https"} and hostname:
+        for state in sorted(states):
+            yield seen_at, state, url, hostname.removeprefix("www.")
+
+
+def read_gkg_archive(content: bytes) -> Iterator[tuple[datetime, str, str, str]]:
+    """Read an archive a line at a time without extracting files to disk."""
+    with ZipFile(BytesIO(content)) as archive:
+        members = [name for name in archive.namelist() if name.endswith(".gkg.csv")]
+        if len(members) != 1:
+            raise ValueError("Expected exactly one .gkg.csv member in the GDELT archive")
+        with (
+            archive.open(members[0]) as raw,
+            TextIOWrapper(raw, encoding="utf-8", errors="replace") as source,
+        ):
+            for line in source:
+                yield from parse_gkg_line(line)
+
+
+def noaa_utc(value: str, zone: str) -> datetime:
+    """Convert NOAA's local standard time using its recorded UTC offset."""
+    match = re.fullmatch(r"[A-Z]+([+-]?\d{1,2})", zone.strip().upper())
+    if not match:
+        raise ValueError(f"Invalid NOAA time zone: {zone!r}")
+    offset = timezone(timedelta(hours=int(match[1])))
+    local = datetime.strptime(value.strip().upper(), "%d-%b-%y %H:%M:%S")
+    return local.replace(tzinfo=offset).astimezone(UTC)
+
+
+def damage_dollars(value: str | None) -> int | None:
+    if value is None or not value.strip():
+        return None
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)([KMB]?)", value.strip().upper())
+    if not match:
+        raise ValueError(f"Invalid NOAA damage amount: {value!r}")
+    multiplier = {"": 1, "K": 1_000, "M": 1_000_000, "B": 1_000_000_000}
+    return int(Decimal(match[1]) * multiplier[match[2]])
+
+
+def parse_noaa_flood(row: Mapping[str, str | None]) -> tuple | None:
+    state = STATE_CODES.get((row["STATE"] or "").strip().upper())
+    if not state or row["CZ_TYPE"] == "M" or row["EVENT_TYPE"] not in NOAA_FLOOD_TYPES:
+        return None
+    try:
+        began = noaa_utc(row["BEGIN_DATE_TIME"] or "", row["CZ_TIMEZONE"] or "")
+        return (
+            int(row["EVENT_ID"]),
+            state,
+            began,
+            row["EVENT_TYPE"],
+            damage_dollars(row["DAMAGE_PROPERTY"]),
+            damage_dollars(row["DAMAGE_CROPS"]),
+            int(row["DEATHS_DIRECT"] or 0) + int(row["DEATHS_INDIRECT"] or 0),
+            int(row["INJURIES_DIRECT"] or 0) + int(row["INJURIES_INDIRECT"] or 0),
+        )
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid NOAA flood event {row['EVENT_ID']!r}") from exc

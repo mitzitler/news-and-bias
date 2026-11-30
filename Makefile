@@ -16,13 +16,13 @@ stream:  ## Speed layer: run the Spark streaming job
 	uv run python -m news_and_bias.stream.handler
 
 backfill:  ## Batch layer: pull historical GDELT + NOAA into raw storage
-	uv run python -m news_and_bias.batch.backfill
+	uv run python -m news_and_bias.batch.backfill $(ARGS)
 
 clean-data:  ## Batch layer: raw -> cleaned Parquet
 	uv run python -m news_and_bias.batch.clean
 
 join:  ## Batch layer: GDELT x NOAA join + historical aggregates
-	uv run python -m news_and_bias.batch.join
+	uv run python -m news_and_bias.batch.join $(ARGS)
 
 train:  ## Batch layer: train and save the model
 	uv run python -m news_and_bias.batch.train
