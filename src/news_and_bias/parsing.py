@@ -68,7 +68,27 @@ def parse_gkg_line(line: str) -> Iterator[tuple[datetime, str, str, str]]:
             yield seen_at, state, url, hostname.removeprefix("www.")
 
 
-def read_gkg_archive(content: bytes) -> Iterator[tuple[datetime, str, str, str]]:
+def gkg_message(line: str) -> dict[str, str] | None:
+    """Keep the GKG fields the stream needs, with no topic filter, as a Kafka message."""
+    fields = line.rstrip("\r\n").split("\t")
+    if len(fields) != 27 or fields[2] != "1":  # GKG web-source collection
+        return None
+    try:
+        seen_at = datetime.strptime(fields[1], "%Y%m%d%H%M%S").replace(tzinfo=UTC)
+    except ValueError:
+        return None
+    return {
+        "gkg_record_id": fields[0],
+        "seen_at_utc": seen_at.isoformat(),
+        "source_name": fields[3],
+        "url": fields[4].strip(),
+        "themes": fields[7] or fields[8],
+        "locations": fields[10],
+        "tone": fields[15],
+    }
+
+
+def gkg_lines(content: bytes) -> Iterator[str]:
     """Read an archive a line at a time without extracting files to disk."""
     with ZipFile(BytesIO(content)) as archive:
         members = [name for name in archive.namelist() if name.endswith(".gkg.csv")]
@@ -78,8 +98,12 @@ def read_gkg_archive(content: bytes) -> Iterator[tuple[datetime, str, str, str]]
             archive.open(members[0]) as raw,
             TextIOWrapper(raw, encoding="utf-8", errors="replace") as source,
         ):
-            for line in source:
-                yield from parse_gkg_line(line)
+            yield from source
+
+
+def read_gkg_archive(content: bytes) -> Iterator[tuple[datetime, str, str, str]]:
+    for line in gkg_lines(content):
+        yield from parse_gkg_line(line)
 
 
 def noaa_utc(value: str, zone: str) -> datetime:
