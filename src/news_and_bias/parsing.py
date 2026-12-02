@@ -1,4 +1,4 @@
-"""Parse the flood fields shared by the batch job and a future Kafka producer."""
+"""Parse shared GDELT article and NOAA Storm Events fields."""
 
 import re
 from collections.abc import Iterator, Mapping
@@ -7,6 +7,8 @@ from decimal import Decimal
 from io import BytesIO, TextIOWrapper
 from urllib.parse import urldefrag, urlsplit
 from zipfile import ZipFile
+
+GKGArticle = tuple[datetime, str, str, str, list[str]]
 
 STATE_CODES = dict(
     item.split(":", 1)
@@ -29,8 +31,12 @@ FLOOD_THEME_PREFIXES = ("NATURAL_DISASTER_FLOOD", "NATURAL_DISASTER_FLASH_FLOOD"
 
 def flood_themes(themes: str) -> set[str]:
     """Accept the legacy themes or V2 themes with appended character offsets."""
+    return {tag for tag in disaster_themes(themes) if tag.startswith(FLOOD_THEME_PREFIXES)}
+
+
+def disaster_themes(themes: str) -> set[str]:
     tags = {entry.split(",", 1)[0].strip() for entry in themes.split(";")}
-    return {tag for tag in tags if tag.startswith(FLOOD_THEME_PREFIXES)}
+    return {tag for tag in tags if tag.startswith("NATURAL_DISASTER_")}
 
 
 def us_states(locations: str) -> set[str]:
@@ -46,12 +52,10 @@ def us_states(locations: str) -> set[str]:
     return states
 
 
-def parse_gkg_line(line: str) -> Iterator[tuple[datetime, str, str, str]]:
-    """Yield (GDELT UTC time, state, article URL, hostname) per article-state."""
+def parse_gkg_article(line: str) -> Iterator[GKGArticle]:
+    """Yield one tuple per article-state. Articles without disaster themes have an empty list."""
     fields = line.rstrip("\r\n").split("\t")
     if len(fields) != 27 or fields[2] != "1":  # GKG web-source collection
-        return
-    if not flood_themes(fields[7] or fields[8]):
         return
     states = us_states(fields[10])
     if not states:
@@ -64,11 +68,19 @@ def parse_gkg_line(line: str) -> Iterator[tuple[datetime, str, str, str]]:
     except ValueError:
         return
     if parsed_url.scheme in {"http", "https"} and hostname:
+        themes = sorted(disaster_themes(fields[7]) | disaster_themes(fields[8]))
         for state in sorted(states):
-            yield seen_at, state, url, hostname.removeprefix("www.")
+            yield seen_at, state, url, hostname.removeprefix("www."), themes
 
 
-def read_gkg_archive(content: bytes) -> Iterator[tuple[datetime, str, str, str]]:
+def parse_gkg_line(line: str) -> Iterator[tuple[datetime, str, str, str]]:
+    """Yield the original four-field flood records for existing callers."""
+    for seen_at, state, url, hostname, themes in parse_gkg_article(line):
+        if any(theme.startswith(FLOOD_THEME_PREFIXES) for theme in themes):
+            yield seen_at, state, url, hostname
+
+
+def gkg_archive_lines(content: bytes) -> Iterator[str]:
     """Read an archive a line at a time without extracting files to disk."""
     with ZipFile(BytesIO(content)) as archive:
         members = [name for name in archive.namelist() if name.endswith(".gkg.csv")]
@@ -78,8 +90,17 @@ def read_gkg_archive(content: bytes) -> Iterator[tuple[datetime, str, str, str]]
             archive.open(members[0]) as raw,
             TextIOWrapper(raw, encoding="utf-8", errors="replace") as source,
         ):
-            for line in source:
-                yield from parse_gkg_line(line)
+            yield from source
+
+
+def read_gkg_articles(content: bytes) -> Iterator[GKGArticle]:
+    for line in gkg_archive_lines(content):
+        yield from parse_gkg_article(line)
+
+
+def read_gkg_archive(content: bytes) -> Iterator[tuple[datetime, str, str, str]]:
+    for line in gkg_archive_lines(content):
+        yield from parse_gkg_line(line)
 
 
 def noaa_utc(value: str, zone: str) -> datetime:
@@ -102,21 +123,41 @@ def damage_dollars(value: str | None) -> int | None:
     return int(Decimal(match[1]) * multiplier[match[2]])
 
 
-def parse_noaa_flood(row: Mapping[str, str | None]) -> tuple | None:
+def parse_noaa_event(row: Mapping[str, str | None], *, strict_damage: bool = False) -> tuple | None:
     state = STATE_CODES.get((row["STATE"] or "").strip().upper())
-    if not state or row["CZ_TYPE"] == "M" or row["EVENT_TYPE"] not in NOAA_FLOOD_TYPES:
+    if not state:
+        return None
+    issues = []
+    damage = []
+    for column in ("DAMAGE_PROPERTY", "DAMAGE_CROPS"):
+        try:
+            damage.append(damage_dollars(row[column]))
+        except ValueError:
+            if strict_damage:
+                raise
+            damage.append(None)
+            issues.append(f"Invalid {column}")
+    began = noaa_utc(row["BEGIN_DATE_TIME"] or "", row["CZ_TIMEZONE"] or "")
+    event_type = (row["EVENT_TYPE"] or "").strip()
+    if not event_type:
+        raise ValueError("Missing EVENT_TYPE")
+    return (
+        int(row["EVENT_ID"] or ""),
+        state,
+        began,
+        event_type,
+        *damage,
+        int(row["DEATHS_DIRECT"] or 0) + int(row["DEATHS_INDIRECT"] or 0),
+        int(row["INJURIES_DIRECT"] or 0) + int(row["INJURIES_INDIRECT"] or 0),
+        issues,
+    )
+
+
+def parse_noaa_flood(row: Mapping[str, str | None]) -> tuple | None:
+    if row["CZ_TYPE"] == "M" or row["EVENT_TYPE"] not in NOAA_FLOOD_TYPES:
         return None
     try:
-        began = noaa_utc(row["BEGIN_DATE_TIME"] or "", row["CZ_TIMEZONE"] or "")
-        return (
-            int(row["EVENT_ID"]),
-            state,
-            began,
-            row["EVENT_TYPE"],
-            damage_dollars(row["DAMAGE_PROPERTY"]),
-            damage_dollars(row["DAMAGE_CROPS"]),
-            int(row["DEATHS_DIRECT"] or 0) + int(row["DEATHS_INDIRECT"] or 0),
-            int(row["INJURIES_DIRECT"] or 0) + int(row["INJURIES_INDIRECT"] or 0),
-        )
-    except (TypeError, ValueError) as exc:
+        event = parse_noaa_event(row, strict_damage=True)
+    except ValueError as exc:
         raise ValueError(f"Invalid NOAA flood event {row['EVENT_ID']!r}") from exc
+    return event[:-1] if event else None

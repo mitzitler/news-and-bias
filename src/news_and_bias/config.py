@@ -4,6 +4,8 @@ from datetime import date
 
 from dotenv import load_dotenv
 
+FOLLOWUP_DAYS = 14
+
 
 def date_range_arguments(description: str) -> tuple[date, date]:
     parser = ArgumentParser(description=description)

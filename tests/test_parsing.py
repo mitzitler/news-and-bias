@@ -8,7 +8,9 @@ from news_and_bias.parsing import (
     damage_dollars,
     flood_themes,
     noaa_utc,
+    parse_gkg_article,
     parse_gkg_line,
+    parse_noaa_event,
     parse_noaa_flood,
     read_gkg_archive,
     us_states,
@@ -81,3 +83,21 @@ def test_noaa_flood_cleanup_keeps_recorded_impacts():
         4,
     )
     assert parse_noaa_flood({**row, "CZ_TYPE": "M"}) is None
+
+    tornado = parse_noaa_event({**row, "EVENT_TYPE": "Tornado", "DAMAGE_PROPERTY": "unknown"})
+    assert tornado[3:6] == ("Tornado", None, None)
+    assert tornado[-1] == ["Invalid DAMAGE_PROPERTY"]
+
+
+def test_gkg_parser_keeps_non_disaster_rows_and_original_theme_variants():
+    fields = [""] * 27
+    fields[1:5] = ["20250705120000", "1", "example.com", "https://example.com/story"]
+    fields[10] = TX
+    [article] = parse_gkg_article("\t".join(fields))
+    assert article[-1] == []
+
+    fields[7] = "NATURAL_DISASTER_WILDFIRES;Government"
+    fields[8] = "NATURAL_DISASTER_TORNADO,30;NATURAL_DISASTER_WILDFIRES,55"
+    [article] = parse_gkg_article("\t".join(fields))
+    assert article[-1] == ["NATURAL_DISASTER_TORNADO", "NATURAL_DISASTER_WILDFIRES"]
+    assert list(parse_gkg_line("\t".join(fields))) == []

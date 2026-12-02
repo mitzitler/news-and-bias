@@ -41,28 +41,39 @@ make test
 
 Run `make help` to see every command.
 
-## Historical flood sample
+## Historical disaster coverage sample
 
-With Python and Spark set up, run these commands from the repository root. The example downloads
-two UTC days of public GDELT archives plus NOAA's corresponding annual Storm Events Details file.
+With Python and Spark set up, run these commands from the repository root. This selects July 5
+for NOAA event starts and downloads GDELT archives from July 5 through July 19, plus NOAA's annual
+Storm Events Details file. The 15 days of zipped GDELT input were about 7 GiB in the example run.
 
 ```bash
-make backfill ARGS="--start 2025-07-05 --end 2025-07-06"
+make backfill ARGS="--start 2025-07-05 --end 2025-07-05"
 make clean-data
-make join ARGS="--start 2025-07-05 --end 2025-07-06"
+make join ARGS="--start 2025-07-05 --end 2025-07-05"
 ```
 
-The date bounds are inclusive. `DATA_ROOT` defaults to `./data`. Clean Parquet tables under
-`clean/gdelt/` and `clean/noaa/` keep article URLs and NOAA event IDs for drill-down. The joined
-table is under `curated/flood_coverage/2025-07-05_2025-07-06/` relative to `DATA_ROOT`.
+`DATA_ROOT` defaults to `./data`. The clean tables keep original GDELT disaster tags and NOAA event
+types for the 50 states and D.C. `clean/gdelt_baseline` counts distinct article URLs per state and
+UTC day from all GDELT web articles with a U.S. state mention. `clean/noaa_quality` records rejected
+events and flags malformed damage amounts, which stay null in accepted events.
 
-- The join uses U.S. state and UTC day. It assigns NOAA Flood and Flash Flood records to their
-  start day and GDELT articles to their GKG timestamp day. It retains every NOAA state-day.
-- GDELT flood tags and state mentions produce candidate coverage. A tag and state can be mentioned
-  in different parts of an article. An article can contribute once per mentioned state and day.
-- `article_count` is the distinct URL count for days with all 96 GDELT files. `observed_article_count`
-  is a partial count when only some files are available. Missing days remain null. A complete day
-  with zero matches means this search found no articles in the monitored feed.
+The join writes two Parquet tables under `curated/disaster_coverage/2025-07-05_2025-07-05/`.
+
+- `daily` has a row per state, UTC date, and hazard when either a NOAA event begins or GDELT
+  records disaster coverage. `within_noaa_window` indicates whether a NOAA event of the same
+  hazard began in the state on that date or in the previous 14 days.
+- `followup` has 15 points per state, NOAA onset date, and hazard. `lag_days` runs from 0 to 14.
+  The same article can appear in overlapping onset groups, so counts across those groups cannot
+  be added to measure unique coverage. NOAA impact totals describe the onset group and repeat
+  across its lag rows.
+- `coverage_share` is the fraction of all articles mentioning the state that day tagged with the
+  hazard. A URL can count in multiple hazards. State and hazard matches indicate candidate coverage.
+  The crosswalk in `hazards.py` groups tag variants and keeps unmatched NOAA and GDELT categories
+  separate. Original labels remain in the clean tables.
+- `article_count` and `coverage_share` require all 96 GDELT archive slots. A partial day's counts
+  are available as `observed_article_count` and `observed_total_article_count`. Missing days remain
+  null, and `coverage_share` is also null when the total article count is zero.
 
 Field references are the [GDELT GKG codebook](https://data.gdeltproject.org/documentation/GDELT-Global_Knowledge_Graph_Codebook-V2.pdf)
 and [NOAA bulk CSV guide](https://www.ncei.noaa.gov/pub/data/swdi/stormevents/csvfiles/Storm-Data-Bulk-csv-Format.pdf).
@@ -78,6 +89,6 @@ and [NOAA bulk CSV guide](https://www.ncei.noaa.gov/pub/data/swdi/stormevents/cs
 ## Conventions
 
 - Never commit data or credentials. `data/` and `.env` are git-ignored.
-- Work on a branch and open a pull request into `main`. CI runs ruff and pytest.
+- Work on a branch and open a pull request into `dev`. CI runs ruff and pytest.
 - Run `make fmt` before committing.
 - Notebook outputs are stripped on commit (`uv run nbstripout --install` once per clone).
