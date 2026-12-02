@@ -58,6 +58,13 @@ types for the 50 states and D.C. `clean/gdelt_baseline` counts distinct article 
 UTC day from all GDELT web articles with a U.S. state mention. `clean/noaa_quality` records rejected
 events and flags malformed damage amounts, which stay null in accepted events.
 
+`clean/noaa_events` retains `state_fips` (two digits), `cz_fips` (three digits), `cz_name`,
+and `cz_type` (C = county/parish, Z = forecast zone, M = marine). `county_fips` is the five-digit
+state-plus-county identifier only for C records with valid codes; it stays null for zones and
+marine areas. Missing or malformed geography is flagged in `quality_issues` without dropping
+an otherwise valid event. County detail remains in this event-level table even though the current
+curated coverage summaries aggregate by state. The original CSV archives are retained unchanged.
+
 The join writes two Parquet tables under `curated/disaster_coverage/2025-07-05_2025-07-05/`.
 
 - `daily` has a row per state, UTC date, and hazard when either a NOAA event begins or GDELT

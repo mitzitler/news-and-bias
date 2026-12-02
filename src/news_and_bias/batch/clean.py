@@ -63,7 +63,7 @@ def clean_noaa(spark: SparkSession, paths: list[str]) -> DataFrame:
             event = parse_noaa_event(row.asDict())
             return (*event, row.EVENT_ID) if event is not None else None
         except ValueError as error:
-            return (None, None, None, None, None, None, None, None, [str(error)], row.EVENT_ID)
+            return (*([None] * (len(NOAA_EVENT_SCHEMA) - 2)), [str(error)], row.EVENT_ID)
 
     raw = spark.read.options(header=True, multiLine=True, escape='"').csv(paths)
     rows = raw.select(*NOAA_EVENT_COLUMNS).rdd.map(parse_row).filter(lambda row: row is not None)

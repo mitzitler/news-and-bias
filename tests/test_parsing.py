@@ -62,6 +62,9 @@ def test_noaa_flood_cleanup_keeps_recorded_impacts():
         "EVENT_ID": "19",
         "STATE": "TEXAS",
         "CZ_TYPE": "C",
+        "STATE_FIPS": "48",
+        "CZ_FIPS": "1",
+        "CZ_NAME": "ANDERSON",
         "EVENT_TYPE": "Flash Flood",
         "BEGIN_DATE_TIME": "05-JUL-25 22:40:00",
         "CZ_TIMEZONE": "CST-6",
@@ -87,6 +90,14 @@ def test_noaa_flood_cleanup_keeps_recorded_impacts():
     tornado = parse_noaa_event({**row, "EVENT_TYPE": "Tornado", "DAMAGE_PROPERTY": "unknown"})
     assert tornado[3:6] == ("Tornado", None, None)
     assert tornado[-1] == ["Invalid DAMAGE_PROPERTY"]
+    assert tornado[8:13] == ("48", "C", "001", "ANDERSON", "48001")
+    for cz_type in ("Z", "M"):
+        zone = parse_noaa_event({**row, "CZ_TYPE": cz_type})
+        assert zone[8:13] == ("48", cz_type, "001", "ANDERSON", None)
+    missing_code = parse_noaa_event({**row, "CZ_FIPS": ""})
+    assert missing_code[0] == 19
+    assert missing_code[12] is None
+    assert missing_code[-1] == ["Missing or invalid CZ_FIPS"]
 
 
 def test_gkg_parser_keeps_non_disaster_rows_and_original_theme_variants():

@@ -141,6 +141,23 @@ def parse_noaa_event(row: Mapping[str, str | None], *, strict_damage: bool = Fal
     event_type = (row["EVENT_TYPE"] or "").strip()
     if not event_type:
         raise ValueError("Missing EVENT_TYPE")
+    codes = []
+    for column, width in (("STATE_FIPS", 2), ("CZ_FIPS", 3)):
+        value = (row.get(column) or "").strip()
+        if re.fullmatch(rf"[0-9]{{1,{width}}}", value):
+            codes.append(value.zfill(width))
+        else:
+            codes.append(None)
+            issues.append(f"Missing or invalid {column}")
+    state_fips, cz_fips = codes
+    cz_type = (row.get("CZ_TYPE") or "").strip().upper() or None
+    cz_name = (row.get("CZ_NAME") or "").strip() or None
+    if cz_type not in {"C", "Z", "M"}:
+        issues.append("Missing or invalid CZ_TYPE")
+    if cz_name is None:
+        issues.append("Missing CZ_NAME")
+    # Forecast-zone and marine codes are not county FIPS identifiers.
+    county_fips = state_fips + cz_fips if cz_type == "C" and state_fips and cz_fips else None
     return (
         int(row["EVENT_ID"] or ""),
         state,
@@ -149,6 +166,11 @@ def parse_noaa_event(row: Mapping[str, str | None], *, strict_damage: bool = Fal
         *damage,
         int(row["DEATHS_DIRECT"] or 0) + int(row["DEATHS_INDIRECT"] or 0),
         int(row["INJURIES_DIRECT"] or 0) + int(row["INJURIES_INDIRECT"] or 0),
+        state_fips,
+        cz_type,
+        cz_fips,
+        cz_name,
+        county_fips,
         issues,
     )
 
@@ -160,4 +182,4 @@ def parse_noaa_flood(row: Mapping[str, str | None]) -> tuple | None:
         event = parse_noaa_event(row, strict_damage=True)
     except ValueError as exc:
         raise ValueError(f"Invalid NOAA flood event {row['EVENT_ID']!r}") from exc
-    return event[:-1] if event else None
+    return event[:8] if event else None
