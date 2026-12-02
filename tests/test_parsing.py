@@ -1,0 +1,83 @@
+from datetime import UTC, datetime
+from io import BytesIO
+from zipfile import ZipFile
+
+import pytest
+
+from news_and_bias.parsing import (
+    damage_dollars,
+    flood_themes,
+    noaa_utc,
+    parse_gkg_line,
+    parse_noaa_flood,
+    read_gkg_archive,
+    us_states,
+)
+
+TX = "2#Texas, United States#US#USTX##31.1#-97.6#TX#33"
+TX_COUNTY = "3#Sandy # Creek, Texas#US#USTX#TX161#31.9#-96.1#1346587#2875"
+INDIA = "1#India#IN#IN##20#77#IN#38"
+
+
+def test_flood_rules_and_state_normalization():
+    assert flood_themes("NATURAL_DISASTER_FLOODED,14;NATURAL_DISASTER_FLASH_FLOOD,17;OTHER") == {
+        "NATURAL_DISASTER_FLOODED",
+        "NATURAL_DISASTER_FLASH_FLOOD",
+    }
+    assert us_states(f"{TX};{TX_COUNTY};{INDIA};malformed") == {"TX"}
+
+
+def test_gkg_archive_yields_one_row_per_state_and_strips_url_fragment():
+    fields = [""] * 27
+    fields[1:5] = ["20250705120000", "1", "Example.com", "https://www.example.com/story#part"]
+    fields[7] = "NATURAL_DISASTER_FLOODS"
+    fields[10] = f"{TX};{TX_COUNTY}"
+    line = "\t".join(fields)
+    content = BytesIO()
+    with ZipFile(content, "w") as archive:
+        archive.writestr("20250705120000.gkg.csv", f"bad row\n{line}\n")
+
+    assert list(read_gkg_archive(content.getvalue())) == [
+        (datetime(2025, 7, 5, 12, tzinfo=UTC), "TX", "https://www.example.com/story", "example.com")
+    ]
+    fields[7] = "NATURAL_DISASTER_WILDFIRE"
+    assert list(parse_gkg_line("\t".join(fields))) == []
+
+
+def test_noaa_times_and_damage():
+    assert noaa_utc("05-JUL-25 22:40:00", "CST-6") == datetime(2025, 7, 6, 4, 40, tzinfo=UTC)
+    assert noaa_utc("05-JUL-25 01:00:00", "GST10") == datetime(2025, 7, 4, 15, tzinfo=UTC)
+    assert damage_dollars("25.00K") == 25_000
+    assert damage_dollars("1.5M") == 1_500_000
+    assert damage_dollars("0.00K") == 0
+    assert damage_dollars("") is None
+    with pytest.raises(ValueError):
+        damage_dollars("unknown")
+
+
+def test_noaa_flood_cleanup_keeps_recorded_impacts():
+    row = {
+        "EVENT_ID": "19",
+        "STATE": "TEXAS",
+        "CZ_TYPE": "C",
+        "EVENT_TYPE": "Flash Flood",
+        "BEGIN_DATE_TIME": "05-JUL-25 22:40:00",
+        "CZ_TIMEZONE": "CST-6",
+        "DAMAGE_PROPERTY": "1.5M",
+        "DAMAGE_CROPS": "",
+        "DEATHS_DIRECT": "2",
+        "DEATHS_INDIRECT": "1",
+        "INJURIES_DIRECT": "4",
+        "INJURIES_INDIRECT": "0",
+    }
+    assert parse_noaa_flood(row) == (
+        19,
+        "TX",
+        datetime(2025, 7, 6, 4, 40, tzinfo=UTC),
+        "Flash Flood",
+        1_500_000,
+        None,
+        3,
+        4,
+    )
+    assert parse_noaa_flood({**row, "CZ_TYPE": "M"}) is None
