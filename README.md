@@ -67,6 +67,32 @@ table is under `curated/flood_coverage/2025-07-05_2025-07-06/` relative to `DATA
 Field references are the [GDELT GKG codebook](https://data.gdeltproject.org/documentation/GDELT-Global_Knowledge_Graph_Codebook-V2.pdf)
 and [NOAA bulk CSV guide](https://www.ncei.noaa.gov/pub/data/swdi/stormevents/csvfiles/Storm-Data-Bulk-csv-Format.pdf).
 
+## Postgres serving store
+
+After `make join`, load the joined directory into Postgres:
+
+```bash
+docker compose up -d --wait postgres
+make postgres-init
+make load-historical ARGS="--input data/curated/flood_coverage/2025-07-05_2025-07-06"
+```
+
+Set `POSTGRES_URL` in `.env` for another database. Repeating a load updates the same keys.
+The writer preserves missing counts as null and streams rows in batches. Batch, streaming,
+and dashboard callers share the functions documented in [the serving contract](docs/postgres_contract.md).
+All three tables support optional five-digit county FIPS codes. Reads default to state
+rows; a county filter selects county rows. `make postgres-init` also upgrades the old
+state-only keys without deleting existing records. Batch v2 field names are accepted.
+
+To run database integration tests, use an isolated test database:
+
+```bash
+POSTGRES_TEST_DSN=postgresql://gdelt:gdelt@localhost:5432/gdelt uv run pytest tests/test_postgres.py -q
+```
+
+Each database test creates its own schema and rolls back its changes. CI runs these tests
+against Postgres 16; without `POSTGRES_TEST_DSN`, only the database tests are skipped.
+
 ## Where to start
 
 1. Read `notebooks/gdelt_noaa_exploration.ipynb` for what the data looks like.
