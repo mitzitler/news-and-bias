@@ -87,6 +87,14 @@ state-only keys without deleting existing records. Batch v2 field names are acce
 To run database integration tests, use an isolated test database:
 
 ```bash
+make test-serving
+```
+
+This uses the existing `.venv`, starts a temporary copy of the Compose Postgres service
+on a free local port, runs the full test suite, and removes only that test database.
+It does not require `uv` on your shell's PATH. To use a test database you already started:
+
+```bash
 POSTGRES_TEST_DSN=postgresql://gdelt:gdelt@localhost:5432/gdelt uv run pytest tests/test_postgres.py -q
 ```
 

@@ -1,4 +1,6 @@
-.PHONY: help up down poll stream backfill clean-data join train dashboard postgres-init load-historical test lint fmt
+.PHONY: help up down poll stream backfill clean-data join train dashboard postgres-init load-historical test test-serving lint fmt
+
+PYTHON ?= .venv/bin/python
 
 help:  ## List commands
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -38,6 +40,9 @@ load-historical:  ## Serving layer: load joined Parquet (ARGS="--input path")
 
 test:  ## Run tests
 	uv run pytest || [ $$? -eq 5 ]
+
+test-serving:  ## Test with an isolated Compose Postgres; requires .venv and Docker
+	$(PYTHON) scripts/check_postgres.py $(ARGS)
 
 lint:  ## Check style
 	uv run ruff check . && uv run ruff format --check .

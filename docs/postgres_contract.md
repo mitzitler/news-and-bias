@@ -86,6 +86,19 @@ or `live`), `model_version`, and `predicted_article_count`.
 
 ## Verification
 
+Run the full suite with a temporary Compose database:
+
+```bash
+make test-serving
+```
+
+The runner reuses the PostgreSQL service definition and SQL mount from Compose, assigns
+a free loopback port, and deletes its own test volume on completion. Other Compose
+projects and their volumes are not touched. Pass pytest options through
+`make test-serving ARGS="tests/test_postgres.py -x"` to run only the database tests.
+
+For an already running isolated database:
+
 ```bash
 POSTGRES_TEST_DSN=postgresql://gdelt:gdelt@localhost:5432/gdelt uv run pytest tests/test_postgres.py -q
 ```
@@ -93,5 +106,39 @@ POSTGRES_TEST_DSN=postgresql://gdelt:gdelt@localhost:5432/gdelt uv run pytest te
 Tests run in separate transaction-scoped schemas and leave existing tables alone.
 They cover schema setup, null versus zero, repeated upserts, event-day lag, live counts,
 scores, county isolation and filters, Batch v2 aliases, legacy migration, invalid rows,
-and rollback across writer batches. An end-to-end Parquet smoke
-run uses synthetic data; it does not establish results on the full GDELT/NOAA history.
+and rollback across writer batches. County isolation tests use synthetic records.
+
+## Verified Batch v2 handoff, 2026-12-05
+
+The serving interface was checked against the actual batch implementation at `a8936c7`,
+without merging that branch. Inputs came from the public
+[GDELT 2025-07-05 12:00 UTC archive](https://data.gdeltproject.org/gdeltv2/20250705120000.gkg.csv.zip)
+and [NOAA's 2025 Details file](https://www.ncei.noaa.gov/pub/data/swdi/stormevents/csvfiles/StormEvents_details-ftp_v1.0_d2025_c20261119.csv.gz).
+NOAA input was restricted to July 4–5 local dates before the batch selected July 5 UTC.
+
+| Check | Result |
+|---|---|
+| Valid NOAA events on July 5 UTC | 71, including 70 with county FIPS |
+| GDELT article/state rows | 305 from one 15-minute archive |
+| Batch daily rows | 88 |
+| Batch follow-up rows | 315, with lag 0–14 days |
+| Stored rows after two complete replays | 403, unchanged by the second replay |
+| Complete-day article counts | All null, as expected with only 1 of 96 archives |
+| Full suite using `make test-serving` | 27 passed |
+
+The observed-count sum was preserved through the database round trip. Daily and
+follow-up rows coexist using their different event-start keys. Dashboard callers must
+filter `event_start_date IS NULL` for daily totals instead of adding daily and follow-up
+rows together. This run verifies state-level handoff, not county matching, a full day
+of news, a full-year run, or the final dashboard/model.
+
+Local inputs, the pinned batch snapshot, Parquet outputs, logs, and verification scripts
+are kept under the ignored `data/serving_check_20261205/` directory. `validation.json`
+records the batch and database row counts. To repeat the database round trip using
+these cached outputs, run from the repository root:
+
+```bash
+PYSPARK_PYTHON="$PWD/.venv/bin/python" .venv/bin/python data/serving_check_20261205/verify_postgres.py
+```
+
+This check uses a separate Compose project and removes that test database afterwards.
