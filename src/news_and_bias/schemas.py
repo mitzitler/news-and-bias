@@ -10,6 +10,20 @@ GKG_ARTICLE_SCHEMA = T.StructType(
     ]
 )
 
+# One Kafka message per GKG row, as written by parsing.gkg_message. The stream job reads
+# themes, locations and tone with the same parsers the batch job uses.
+GKG_MESSAGE_SCHEMA = T.StructType(
+    [
+        T.StructField("gkg_record_id", T.StringType(), False),
+        T.StructField("seen_at_utc", T.TimestampType(), False),
+        T.StructField("source_name", T.StringType()),
+        T.StructField("url", T.StringType(), False),
+        T.StructField("themes", T.StringType()),
+        T.StructField("locations", T.StringType()),
+        T.StructField("tone", T.StringType()),
+    ]
+)
+
 NOAA_EVENT_COLUMNS = (
     "EVENT_ID",
     "STATE",

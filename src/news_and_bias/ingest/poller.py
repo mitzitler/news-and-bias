@@ -1,11 +1,28 @@
 import time
+from pathlib import Path
 
 import requests  # type: ignore
 
+from news_and_bias.config import data_root
 from news_and_bias.ingest.download import do_download
+from news_and_bias.ingest.publish import make_producer, publish_file
 
 # gdelt's most recent data's header txt
 LASTUPDATE_URL = "https://data.gdeltproject.org/gdeltv2/lastupdate.txt"
+
+# the timestamp of the last published file, so a restart doesn't publish it twice
+STATE_FILE = Path(data_root()) / "state/poller_last_seen.txt"
+
+
+def load_last_seen(path=STATE_FILE):
+    if not path.exists():
+        return None
+    return path.read_text().strip() or None
+
+
+def save_last_seen(timestamp, path=STATE_FILE):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(timestamp)
 
 
 def check_ready(last_seen=None, kind="gkg"):
@@ -49,6 +66,9 @@ def poll(last_seen=None, interval=60, timeout=20 * 60):
 
 
 def run(last_seen=None):
+    last_seen = last_seen or load_last_seen()
+    producer = make_producer()
+
     while True:
         try:
             file_info = poll(last_seen=last_seen)
@@ -64,9 +84,18 @@ def run(last_seen=None):
             continue
 
         print(f"saved {path}")
-        # publish the rows in path to kafka
 
+        # if kafka is down, retry the same file; the zip is already on disk
+        try:
+            count = publish_file(path, producer)
+        except RuntimeError as err:
+            print(f"publish failed, will retry: {err}")
+            time.sleep(60)
+            continue
+
+        print(f"published {count} rows from {path.name}")
         last_seen = file_info["timestamp"]
+        save_last_seen(last_seen)
 
 
 if __name__ == "__main__":
