@@ -1,4 +1,4 @@
-.PHONY: help up down poll stream backfill clean-data join load-batch train dashboard test lint fmt
+.PHONY: help up down poll stream backfill clean-data join train dashboard test lint fmt
 
 help:  ## List commands
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -24,6 +24,7 @@ clean-data:  ## Batch layer: raw -> cleaned Parquet
 join:  ## Batch layer: GDELT x NOAA join + historical aggregates
 	uv run python -m news_and_bias.batch.join $(ARGS)
 
+.PHONY: load-batch
 load-batch:  ## Load a complete batch range into the Bundle 1 serving tables
 	uv run python -m news_and_bias.batch.load $(ARGS)
 

@@ -125,6 +125,21 @@ rolls back both writes. This loader only replaces historical tables, never live 
 Run `POSTGRES_TEST_DSN=<isolated-test-dsn> uv run pytest tests/test_batch_load.py -q` with Bundle 1
 present to check county round-trips, replay, rollback, empty reloads, and overlapping cohorts.
 
+### Verified sample (December 6)
+
+Reprocessed the 1,440 July 5-19, 2025 GKG archives and the NOAA 2025 details archive, then joined
+July 5 onsets with days 0-14 of follow-up. The output contains 2,413 daily rows (604 state,
+1,809 county) and 885 follow-up rows (315 state, 570 county). All 59 onset/geography/hazard
+groups have 15 follow-up days. These are different views and repeated cohorts, not additive
+counts of unique news articles or disasters.
+
+Tested together with Bundle 1 commit `734ad7c` in an isolated worktree and local PostgreSQL 16:
+39 tests passed. This branch alone passes 15 tests and skips the database integration module
+until Bundle 1 is present. Both real-data loads produced exactly 2,413 daily and 885 follow-up
+database rows, with no duplicates after replay. The existing Texas flood state counts remained
+3,882 disaster articles out of 6,027 total URLs on July 5. This verifies the 15-day sample, not
+a full-year scale run; tag-confidence scoring and the scale study are separate bundles.
+
 Field references are the [GDELT GKG codebook](https://data.gdeltproject.org/documentation/GDELT-Global_Knowledge_Graph_Codebook-V2.pdf)
 and [NOAA bulk CSV guide](https://www.ncei.noaa.gov/pub/data/swdi/stormevents/csvfiles/Storm-Data-Bulk-csv-Format.pdf).
 
