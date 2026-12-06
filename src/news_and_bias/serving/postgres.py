@@ -3,7 +3,7 @@
 import os
 import re
 from argparse import ArgumentParser
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import date
 from itertools import islice
 from pathlib import Path
@@ -14,13 +14,15 @@ from dotenv import load_dotenv
 from psycopg import sql
 from psycopg.rows import dict_row
 
-HISTORICAL_COLUMNS = (
+HISTORICAL_DAILY_COLUMNS = (
     "state",
+    "county_fips",
+    "county_name",
     "coverage_date",
     "disaster_type",
-    "event_start_date",
-    "coverage_lag_days",
+    "within_noaa_window",
     "noaa_event_count",
+    "noaa_event_types",
     "property_damage_usd",
     "crop_damage_usd",
     "deaths",
@@ -29,14 +31,38 @@ HISTORICAL_COLUMNS = (
     "article_count",
     "observed_source_count",
     "baseline_article_count",
+    "observed_baseline_article_count",
+    "high_confidence_article_count",
     "gkg_files_received",
     "gkg_day_complete",
+)
+HISTORICAL_FOLLOWUP_COLUMNS = (
+    "state",
     "county_fips",
     "county_name",
+    "coverage_date",
+    "disaster_type",
+    "event_start_date",
+    "coverage_lag_days",
+    "noaa_event_count",
+    "noaa_event_types",
+    "property_damage_usd",
+    "crop_damage_usd",
+    "deaths",
+    "injuries",
+    "observed_article_count",
+    "article_count",
+    "observed_source_count",
+    "baseline_article_count",
     "observed_baseline_article_count",
+    "high_confidence_article_count",
+    "gkg_files_received",
+    "gkg_day_complete",
 )
 LIVE_COLUMNS = (
     "state",
+    "county_fips",
+    "county_name",
     "coverage_date",
     "disaster_type",
     "window_start",
@@ -44,11 +70,12 @@ LIVE_COLUMNS = (
     "observed_article_count",
     "baseline_article_count",
     "observed_source_count",
-    "county_fips",
-    "county_name",
+    "high_confidence_article_count",
 )
 SCORE_COLUMNS = (
     "state",
+    "county_fips",
+    "county_name",
     "coverage_date",
     "disaster_type",
     "source",
@@ -56,284 +83,540 @@ SCORE_COLUMNS = (
     "predicted_article_count",
     "observed_article_count",
     "baseline_article_count",
-    "county_fips",
-    "county_name",
 )
 
-TABLES = {
-    "historical_coverage": (
-        HISTORICAL_COLUMNS,
+TABLE_SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], dict[str, Any]]] = {
+    "historical_daily": (
+        HISTORICAL_DAILY_COLUMNS,
+        ("state", "county_fips", "coverage_date", "disaster_type"),
+        ("state", "coverage_date", "disaster_type"),
+        {
+            "within_noaa_window": False,
+            "noaa_event_count": 0,
+            "noaa_event_types": [],
+            "gkg_day_complete": False,
+        },
+    ),
+    "historical_followup": (
+        HISTORICAL_FOLLOWUP_COLUMNS,
         ("state", "county_fips", "coverage_date", "disaster_type", "event_start_date"),
+        ("state", "coverage_date", "disaster_type", "event_start_date", "coverage_lag_days"),
+        {
+            "noaa_event_count": 0,
+            "noaa_event_types": [],
+            "gkg_day_complete": False,
+        },
     ),
     "live_coverage": (
         LIVE_COLUMNS,
         ("state", "county_fips", "coverage_date", "disaster_type", "window_start", "window_end"),
+        (
+            "state",
+            "coverage_date",
+            "disaster_type",
+            "window_start",
+            "window_end",
+            "observed_article_count",
+        ),
+        {},
     ),
     "coverage_scores": (
         SCORE_COLUMNS,
         ("state", "county_fips", "coverage_date", "disaster_type", "source", "model_version"),
+        (
+            "state",
+            "coverage_date",
+            "disaster_type",
+            "source",
+            "model_version",
+            "predicted_article_count",
+        ),
+        {},
     ),
 }
 
 
-def connectPostgres(dsn: str | None = None) -> psycopg.Connection:
+def connect_postgres(dsn: str | None = None) -> psycopg.Connection:
     load_dotenv()
-    connectionString = dsn or os.environ["POSTGRES_URL"]
-    return psycopg.connect(connectionString, row_factory=dict_row)
+    connection_string = dsn or os.environ["POSTGRES_URL"]
+    return psycopg.connect(connection_string, row_factory=dict_row)
 
 
-def initializePostgres(connection: psycopg.Connection, schemaPath: Path | None = None) -> None:
-    schemaPath = schemaPath or Path(__file__).resolve().parents[3] / "sql/postgres_schema.sql"
+def initialize_postgres(connection: psycopg.Connection, schema_path: Path | None = None) -> None:
+    schema_path = schema_path or Path(__file__).resolve().parents[3] / "sql/postgres_schema.sql"
     with connection.cursor() as cursor:
-        cursor.execute(schemaPath.read_text(encoding="utf-8"), prepare=False)
-        for migrationPath in sorted((schemaPath.parent / "migrations").glob("*.sql")):
-            cursor.execute(migrationPath.read_text(encoding="utf-8"), prepare=False)
+        cursor.execute(schema_path.read_text(encoding="utf-8"), prepare=False)
 
 
-def _rowMapping(row: Mapping[str, Any] | Any) -> Mapping[str, Any]:
+def _row_mapping(row: Mapping[str, Any] | Any) -> Mapping[str, Any]:
     if isinstance(row, Mapping):
         return row
     return row.asDict(recursive=False)
 
 
-def _validateCounty(countyFips: str | None) -> None:
-    if countyFips is not None and (
-        not isinstance(countyFips, str) or re.fullmatch(r"[0-9]{5}", countyFips) is None
+def _validate_county(county_fips: str | None) -> None:
+    if county_fips is not None and (
+        not isinstance(county_fips, str) or re.fullmatch(r"[0-9]{5}", county_fips) is None
     ):
         raise ValueError("county_fips must be a five-digit string, including leading zeros")
 
 
-def _prepareRow(tableName: str, row: Mapping[str, Any] | Any) -> tuple[Any, ...]:
-    values = dict(_rowMapping(row))
-    aliases = {"disaster_type": "hazard"}
-    if tableName == "historical_coverage":
-        aliases.update(
-            coverage_lag_days="lag_days",
-            baseline_article_count="total_article_count",
-            observed_baseline_article_count="observed_total_article_count",
-        )
-    for targetColumn, sourceColumn in aliases.items():
-        if sourceColumn not in values:
-            continue
-        if targetColumn in values and values[targetColumn] != values[sourceColumn]:
-            if targetColumn != "disaster_type" or (
-                str(values[targetColumn]).casefold() != str(values[sourceColumn]).casefold()
-            ):
-                raise ValueError(f"Conflicting {targetColumn} and {sourceColumn}")
-        values.setdefault(targetColumn, values[sourceColumn])
-    if str(values.get("disaster_type", "")).casefold() == "flood":
-        values["disaster_type"] = "Flood"
-    countyFips = values.get("county_fips")
-    _validateCounty(countyFips)
-    if countyFips is not None:
-        if values.get("cz_type", "C") != "C":
-            raise ValueError("Forecast-zone and marine identifiers are not county FIPS")
-        values.setdefault("county_name", values.get("cz_name"))
-    elif values.get("county_name") is not None:
+def _coalesce_none(values: dict[str, Any], key: str, default: Any) -> None:
+    if values.get(key) is None:
+        values[key] = list(default) if isinstance(default, list) else default
+
+
+def _prepare_row(table_name: str, row: Mapping[str, Any] | Any) -> tuple[Any, ...]:
+    columns, _, required_columns, defaults = TABLE_SPECS[table_name]
+    values = dict(_row_mapping(row))
+    unknown = sorted(set(values) - set(columns))
+    if unknown:
+        raise ValueError(f"Unknown {table_name} columns: {', '.join(unknown)}")
+
+    for key, default in defaults.items():
+        _coalesce_none(values, key, default)
+
+    disaster_type = values.get("disaster_type")
+    if disaster_type is not None and (
+        not isinstance(disaster_type, str) or not disaster_type.strip()
+    ):
+        raise ValueError("disaster_type must be a non-empty string")
+
+    county_fips = values.get("county_fips")
+    _validate_county(county_fips)
+    if county_fips is None and values.get("county_name") is not None:
         raise ValueError("county_name requires county_fips")
-    if tableName == "historical_coverage":
-        values.setdefault("disaster_type", "Flood")
-        values.setdefault("noaa_event_count", values.get("noaa_flood_records", 0))
-        values.setdefault("gkg_day_complete", False)
-    columns, keyColumns = TABLES[tableName]
-    requiredKeys = [
-        column for column in keyColumns if column not in {"event_start_date", "county_fips"}
-    ]
-    missing = [column for column in requiredKeys if values.get(column) is None]
+
+    if "noaa_event_types" in values:
+        event_types = values["noaa_event_types"]
+        if isinstance(event_types, str) or not isinstance(event_types, Sequence):
+            raise ValueError("noaa_event_types must be a sequence of strings")
+        values["noaa_event_types"] = list(event_types)
+
+    missing = [column for column in required_columns if values.get(column) is None]
     if missing:
-        raise ValueError(f"Missing {tableName} key columns: {', '.join(missing)}")
+        raise ValueError(f"Missing {table_name} required columns: {', '.join(missing)}")
+
     return tuple(values.get(column) for column in columns)
 
 
-def _upsertRows(
+def _upsert_rows(
     connection: psycopg.Connection,
-    tableName: str,
+    table_name: str,
     rows: Iterable[Mapping[str, Any] | Any],
-    batchSize: int = 1000,
+    batch_size: int = 1000,
 ) -> int:
-    if batchSize < 1:
-        raise ValueError("batchSize must be positive")
-    columns, keyColumns = TABLES[tableName]
-    updateColumns = [column for column in columns if column not in keyColumns]
+    if batch_size < 1:
+        raise ValueError("batch_size must be positive")
+    columns, key_columns, _, _ = TABLE_SPECS[table_name]
+    update_columns = [column for column in columns if column not in key_columns]
     statement = sql.SQL(
         "INSERT INTO {} ({}) VALUES ({}) ON CONFLICT ({}) DO UPDATE SET {}, {} = now()"
     ).format(
-        sql.Identifier(tableName),
+        sql.Identifier(table_name),
         sql.SQL(", ").join(map(sql.Identifier, columns)),
         sql.SQL(", ").join(sql.Placeholder() for _ in columns),
-        sql.SQL(", ").join(map(sql.Identifier, keyColumns)),
+        sql.SQL(", ").join(map(sql.Identifier, key_columns)),
         sql.SQL(", ").join(
             sql.SQL("{} = EXCLUDED.{}").format(sql.Identifier(column), sql.Identifier(column))
-            for column in updateColumns
+            for column in update_columns
         ),
-        sql.Identifier("scored_at" if tableName == "coverage_scores" else "updated_at"),
+        sql.Identifier("scored_at" if table_name == "coverage_scores" else "updated_at"),
     )
-    rowIterator = iter(rows)
+    row_iterator = iter(rows)
     written = 0
     with connection.cursor() as cursor:
-        while batch := list(islice(rowIterator, batchSize)):
-            cursor.executemany(statement, [_prepareRow(tableName, row) for row in batch])
+        while batch := list(islice(row_iterator, batch_size)):
+            cursor.executemany(statement, [_prepare_row(table_name, row) for row in batch])
             written += len(batch)
     return written
 
 
-def upsertHistoricalCoverage(
+def _replace_historical_table(
     connection: psycopg.Connection,
+    table_name: str,
     rows: Iterable[Mapping[str, Any] | Any],
-    batchSize: int = 1000,
+    batch_size: int = 1000,
+    *,
+    start_date: date | None = None,
+    end_date: date | None = None,
 ) -> int:
-    return _upsertRows(connection, "historical_coverage", rows, batchSize)
+    if batch_size < 1:
+        raise ValueError("batch_size must be positive")
+    if (start_date is None) != (end_date is None):
+        raise ValueError("start_date and end_date must be provided together")
+
+    columns = TABLE_SPECS[table_name][0]
+    date_index = columns.index("coverage_date")
+    insert_sql = sql.SQL("INSERT INTO {} ({}) VALUES ({})").format(
+        sql.Identifier(table_name),
+        sql.SQL(", ").join(map(sql.Identifier, columns)),
+        sql.SQL(", ").join(sql.Placeholder() for _ in columns),
+    )
+    delete_sql = sql.SQL("DELETE FROM {} WHERE coverage_date BETWEEN %s AND %s").format(
+        sql.Identifier(table_name)
+    )
+
+    if start_date is not None and end_date is not None:
+        if start_date > end_date:
+            raise ValueError("start_date must be on or before end_date")
+        written = 0
+        row_iterator = iter(rows)
+        with connection.cursor() as cursor:
+            cursor.execute(delete_sql, (start_date, end_date))
+            while batch := list(islice(row_iterator, batch_size)):
+                prepared_batch = []
+                for row in batch:
+                    prepared = _prepare_row(table_name, row)
+                    row_date = prepared[date_index]
+                    if not (start_date <= row_date <= end_date):
+                        raise ValueError(
+                            f"Row coverage_date {row_date} outside [{start_date}, {end_date}]"
+                        )
+                    prepared_batch.append(prepared)
+                cursor.executemany(insert_sql, prepared_batch)
+                written += len(prepared_batch)
+        return written
+
+    prepared_rows = [_prepare_row(table_name, row) for row in rows]
+    if not prepared_rows:
+        return 0
+    min_date = min(row[date_index] for row in prepared_rows)
+    max_date = max(row[date_index] for row in prepared_rows)
+    with connection.cursor() as cursor:
+        cursor.execute(delete_sql, (min_date, max_date))
+        for offset in range(0, len(prepared_rows), batch_size):
+            cursor.executemany(insert_sql, prepared_rows[offset : offset + batch_size])
+    return len(prepared_rows)
 
 
-def upsertLiveCoverage(
+def replace_historical_daily(
     connection: psycopg.Connection,
     rows: Iterable[Mapping[str, Any] | Any],
-    batchSize: int = 1000,
+    batch_size: int = 1000,
+    *,
+    start_date: date | None = None,
+    end_date: date | None = None,
+) -> int:
+    return _replace_historical_table(
+        connection,
+        "historical_daily",
+        rows,
+        batch_size=batch_size,
+        start_date=start_date,
+        end_date=end_date,
+    )
+
+
+def replace_historical_followup(
+    connection: psycopg.Connection,
+    rows: Iterable[Mapping[str, Any] | Any],
+    batch_size: int = 1000,
+    *,
+    start_date: date | None = None,
+    end_date: date | None = None,
+) -> int:
+    return _replace_historical_table(
+        connection,
+        "historical_followup",
+        rows,
+        batch_size=batch_size,
+        start_date=start_date,
+        end_date=end_date,
+    )
+
+
+def replace_historical_coverage(
+    connection: psycopg.Connection,
+    daily_rows: Iterable[Mapping[str, Any] | Any],
+    followup_rows: Iterable[Mapping[str, Any] | Any],
+    batch_size: int = 1000,
+    *,
+    daily_range: tuple[date, date] | None = None,
+    followup_range: tuple[date, date] | None = None,
+) -> tuple[int, int]:
+    """Atomically replace daily and follow-up coverage on the caller's connection."""
+    daily_start, daily_end = daily_range or (None, None)
+    followup_start, followup_end = followup_range or (None, None)
+    daily_written = replace_historical_daily(
+        connection,
+        daily_rows,
+        batch_size=batch_size,
+        start_date=daily_start,
+        end_date=daily_end,
+    )
+    followup_written = replace_historical_followup(
+        connection,
+        followup_rows,
+        batch_size=batch_size,
+        start_date=followup_start,
+        end_date=followup_end,
+    )
+    return daily_written, followup_written
+
+
+def upsert_live_coverage(
+    connection: psycopg.Connection,
+    rows: Iterable[Mapping[str, Any] | Any],
+    batch_size: int = 1000,
 ) -> int:
     # Each stream update replaces its window total, so replaying a batch is safe.
-    return _upsertRows(connection, "live_coverage", rows, batchSize)
+    return _upsert_rows(connection, "live_coverage", rows, batch_size)
 
 
-def upsertCoverageScores(
+def upsert_coverage_scores(
     connection: psycopg.Connection,
     rows: Iterable[Mapping[str, Any] | Any],
-    batchSize: int = 1000,
+    batch_size: int = 1000,
 ) -> int:
-    return _upsertRows(connection, "coverage_scores", rows, batchSize)
+    return _upsert_rows(connection, "coverage_scores", rows, batch_size)
 
 
-def _readCoverage(
+def _read_coverage(
     connection: psycopg.Connection,
-    tableName: str,
-    startDate: date,
-    endDate: date,
+    table_name: str,
+    start_date: date,
+    end_date: date,
     state: str | None,
-    limit: int,
-    countyFips: str | None,
+    limit: int | None,
+    county_fips: str | None,
     geography: str | None,
 ) -> list[dict[str, Any]]:
-    if startDate > endDate:
-        raise ValueError("startDate must be on or before endDate")
-    if limit < 1:
+    if start_date > end_date:
+        raise ValueError("start_date must be on or before end_date")
+    if limit is not None and limit < 1:
         raise ValueError("limit must be positive")
-    _validateCounty(countyFips)
-    geography = geography or ("county" if countyFips is not None else "state")
+    _validate_county(county_fips)
+    geography = geography or ("county" if county_fips is not None else "state")
     if geography not in {"state", "county", "all"}:
         raise ValueError("geography must be state, county, or all")
-    if geography == "state" and countyFips is not None:
-        raise ValueError("countyFips cannot be combined with geography=state")
-    filters = []
-    params = [startDate, endDate]
+    if geography == "state" and county_fips is not None:
+        raise ValueError("county_fips cannot be combined with geography=state")
+
+    filters: list[sql.Composable] = []
+    params: list[Any] = [start_date, end_date]
     if state is not None:
         filters.append(sql.SQL(" AND state = %s"))
         params.append(state)
-    if countyFips is not None:
+    if county_fips is not None:
         filters.append(sql.SQL(" AND county_fips = %s"))
-        params.append(countyFips)
+        params.append(county_fips)
     elif geography != "all":
         filters.append(
             sql.SQL(" AND county_fips IS NULL")
             if geography == "state"
             else sql.SQL(" AND county_fips IS NOT NULL")
         )
+
+    limit_clause = sql.SQL("")
+    if limit is not None:
+        limit_clause = sql.SQL(" LIMIT %s")
+        params.append(limit + 1)
+
+    key_columns = TABLE_SPECS[table_name][1]
     statement = sql.SQL(
-        "SELECT * FROM {} WHERE coverage_date BETWEEN %s AND %s{} "
-        "ORDER BY coverage_date DESC, {} LIMIT %s"
+        "SELECT * FROM {} WHERE coverage_date BETWEEN %s AND %s{} ORDER BY coverage_date DESC, {}{}"
     ).format(
-        sql.Identifier(tableName),
+        sql.Identifier(table_name),
         sql.SQL("").join(filters),
         sql.SQL(", ").join(
-            sql.Identifier(column) for column in TABLES[tableName][1] if column != "coverage_date"
+            sql.Identifier(column) for column in key_columns if column != "coverage_date"
         ),
+        limit_clause,
     )
-    params.append(limit)
     with connection.cursor() as cursor:
         cursor.execute(statement, params)
-        return cursor.fetchall()
+        rows = cursor.fetchall()
+    if limit is not None and len(rows) > limit:
+        raise ValueError(f"Query exceeded limit of {limit} rows")
+    return rows
 
 
-def readHistoricalCoverage(
+def read_historical_daily(
     connection: psycopg.Connection,
-    startDate: date,
-    endDate: date,
+    start_date: date,
+    end_date: date,
     state: str | None = None,
-    limit: int = 1000,
+    limit: int | None = None,
     *,
-    countyFips: str | None = None,
+    county_fips: str | None = None,
     geography: str | None = None,
 ) -> list[dict[str, Any]]:
-    return _readCoverage(
-        connection, "historical_coverage", startDate, endDate, state, limit, countyFips, geography
+    return _read_coverage(
+        connection,
+        "historical_daily",
+        start_date,
+        end_date,
+        state,
+        limit,
+        county_fips,
+        geography,
     )
 
 
-def readLiveCoverage(
+def read_historical_followup(
     connection: psycopg.Connection,
-    startDate: date,
-    endDate: date,
+    start_date: date,
+    end_date: date,
     state: str | None = None,
-    limit: int = 1000,
+    limit: int | None = None,
     *,
-    countyFips: str | None = None,
+    county_fips: str | None = None,
     geography: str | None = None,
 ) -> list[dict[str, Any]]:
-    return _readCoverage(
-        connection, "live_coverage", startDate, endDate, state, limit, countyFips, geography
+    return _read_coverage(
+        connection,
+        "historical_followup",
+        start_date,
+        end_date,
+        state,
+        limit,
+        county_fips,
+        geography,
     )
 
 
-def readCoverageScores(
+def read_live_coverage(
     connection: psycopg.Connection,
-    startDate: date,
-    endDate: date,
+    start_date: date,
+    end_date: date,
     state: str | None = None,
-    limit: int = 1000,
+    limit: int | None = None,
     *,
-    countyFips: str | None = None,
+    county_fips: str | None = None,
     geography: str | None = None,
 ) -> list[dict[str, Any]]:
-    return _readCoverage(
-        connection, "coverage_scores", startDate, endDate, state, limit, countyFips, geography
+    return _read_coverage(
+        connection,
+        "live_coverage",
+        start_date,
+        end_date,
+        state,
+        limit,
+        county_fips,
+        geography,
     )
+
+
+def read_coverage_scores(
+    connection: psycopg.Connection,
+    start_date: date,
+    end_date: date,
+    state: str | None = None,
+    limit: int | None = None,
+    *,
+    county_fips: str | None = None,
+    geography: str | None = None,
+) -> list[dict[str, Any]]:
+    return _read_coverage(
+        connection,
+        "coverage_scores",
+        start_date,
+        end_date,
+        state,
+        limit,
+        county_fips,
+        geography,
+    )
+
+
+def _date_bounds(df) -> tuple[date, date] | None:
+    from pyspark.sql import functions as F
+
+    bounds = df.agg(F.min("coverage_date"), F.max("coverage_date")).first()
+    if bounds is None or bounds[0] is None or bounds[1] is None:
+        return None
+    return bounds[0], bounds[1]
+
+
+def load_historical_parquet(
+    spark,
+    daily_path: str,
+    followup_path: str,
+    *,
+    dsn: str | None = None,
+    batch_size: int = 1000,
+) -> tuple[int, int]:
+    """Stream daily and follow-up Parquet outputs into Postgres in one transaction."""
+    daily_df = spark.read.parquet(daily_path)
+    followup_df = spark.read.parquet(followup_path)
+    daily_range = _date_bounds(daily_df)
+    followup_range = _date_bounds(followup_df)
+    daily_iter = daily_df.toLocalIterator() if daily_range else ()
+    followup_iter = followup_df.toLocalIterator() if followup_range else ()
+    with connect_postgres(dsn) as connection:
+        return replace_historical_coverage(
+            connection,
+            daily_iter,
+            followup_iter,
+            batch_size=batch_size,
+            daily_range=daily_range,
+            followup_range=followup_range,
+        )
 
 
 def main() -> None:
     parser = ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    initParser = commands.add_parser("init", help="Create the serving tables without deleting data")
-    initParser.add_argument(
-        "--schema", dest="schemaPath", type=Path, help="Path to postgres_schema.sql"
+    init_parser = commands.add_parser(
+        "init", help="Create the serving tables without deleting data"
     )
-    loadParser = commands.add_parser("load-historical", help="Upsert a joined Parquet directory")
-    loadParser.add_argument(
-        "--input", dest="inputPath", required=True, help="Joined historical Parquet path"
+    init_parser.add_argument(
+        "--schema", dest="schema_path", type=Path, help="Path to postgres_schema.sql"
     )
-    loadParser.add_argument("--batch-size", dest="batchSize", type=int, default=1000)
+    load_parser = commands.add_parser(
+        "load-historical",
+        help="Replace historical daily and follow-up Parquet datasets in one transaction",
+    )
+    load_parser.add_argument(
+        "--input",
+        dest="input_path",
+        help="Curated directory containing daily/ and followup/ Parquet subdirectories",
+    )
+    load_parser.add_argument("--daily", dest="daily_path", help="Path to daily Parquet directory")
+    load_parser.add_argument(
+        "--followup", dest="followup_path", help="Path to followup Parquet directory"
+    )
+    load_parser.add_argument("--batch-size", dest="batch_size", type=int, default=1000)
     args = parser.parse_args()
-    if args.command == "load-historical" and args.batchSize < 1:
-        parser.error("--batch-size must be positive")
 
     if args.command == "init":
-        with connectPostgres() as connection:
-            initializePostgres(connection, args.schemaPath)
+        with connect_postgres() as connection:
+            initialize_postgres(connection, args.schema_path)
         print("Postgres serving tables are ready.")
         return
 
+    if args.batch_size < 1:
+        parser.error("--batch-size must be positive")
+
+    daily_path = args.daily_path or (
+        f"{args.input_path.rstrip('/')}/daily" if args.input_path else None
+    )
+    followup_path = args.followup_path or (
+        f"{args.input_path.rstrip('/')}/followup" if args.input_path else None
+    )
+    if not daily_path or not followup_path:
+        parser.error("Provide --input (with daily/ and followup/) or both --daily and --followup")
+
+    import sys
+
     from pyspark.sql import SparkSession
 
+    os.environ.setdefault("PYSPARK_PYTHON", sys.executable)
+    os.environ.setdefault("PYSPARK_DRIVER_PYTHON", sys.executable)
     spark = (
         SparkSession.builder.appName("Load historical coverage into Postgres")
         .config("spark.sql.session.timeZone", "UTC")
         .getOrCreate()
     )
     try:
-        historicalRows = spark.read.parquet(args.inputPath)
-        with connectPostgres() as connection:
-            # Stream partitions to the writer instead of collecting the whole table.
-            written = upsertHistoricalCoverage(
-                connection, historicalRows.toLocalIterator(), args.batchSize
-            )
-        print(f"Upserted {written} historical coverage rows.")
+        daily_written, followup_written = load_historical_parquet(
+            spark, daily_path, followup_path, batch_size=args.batch_size
+        )
+        print(
+            f"Replaced {daily_written} historical daily rows and "
+            f"{followup_written} historical follow-up rows."
+        )
     finally:
         spark.stop()
 

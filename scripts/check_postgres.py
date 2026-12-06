@@ -12,10 +12,10 @@ from psycopg.conninfo import make_conninfo
 
 
 def main() -> int:
-    repoRoot = Path(__file__).resolve().parents[1]
+    repo_root = Path(__file__).resolve().parents[1]
     result = subprocess.run(
         ["docker", "compose", "config", "--format", "json"],
-        cwd=repoRoot,
+        cwd=repo_root,
         check=True,
         capture_output=True,
         text=True,
@@ -24,21 +24,21 @@ def main() -> int:
     service.pop("networks", None)
     service["ports"] = [{"target": 5432, "published": "0", "host_ip": "127.0.0.1"}]
     settings = service["environment"]
-    projectName = f"news-bias-test-{uuid4().hex[:10]}"
-    with TemporaryDirectory(prefix="news_bias_postgres_") as tempDir:
-        configPath = Path(tempDir) / "compose.json"
-        configPath.write_text(
+    project_name = f"news-bias-test-{uuid4().hex[:10]}"
+    with TemporaryDirectory(prefix="news_bias_postgres_") as temp_dir:
+        config_path = Path(temp_dir) / "compose.json"
+        config_path.write_text(
             json.dumps({"services": {"postgres": service}, "volumes": {"pgdata": {}}}),
             encoding="utf-8",
         )
-        composeArgs = ["docker", "compose", "-p", projectName, "-f", str(configPath)]
+        compose_args = ["docker", "compose", "-p", project_name, "-f", str(config_path)]
         try:
             subprocess.run(
-                [*composeArgs, "up", "-d", "--wait", "postgres"], cwd=repoRoot, check=True
+                [*compose_args, "up", "-d", "--wait", "postgres"], cwd=repo_root, check=True
             )
             endpoint = subprocess.run(
-                [*composeArgs, "port", "postgres", "5432"],
-                cwd=repoRoot,
+                [*compose_args, "port", "postgres", "5432"],
+                cwd=repo_root,
                 check=True,
                 capture_output=True,
                 text=True,
@@ -53,12 +53,16 @@ def main() -> int:
             )
             return subprocess.run(
                 [sys.executable, "-m", "pytest", "-q", *sys.argv[1:]],
-                cwd=repoRoot,
+                cwd=repo_root,
                 env=environment,
             ).returncode
         finally:
-            # This project name and volume belong only to this test run.
-            subprocess.run([*composeArgs, "down", "--volumes"], cwd=repoRoot, check=True)
+            # Best-effort cleanup so a teardown error never masks the test outcome.
+            subprocess.run(
+                [*compose_args, "down", "--volumes"],
+                cwd=repo_root,
+                check=False,
+            )
 
 
 if __name__ == "__main__":

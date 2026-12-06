@@ -69,20 +69,15 @@ and [NOAA bulk CSV guide](https://www.ncei.noaa.gov/pub/data/swdi/stormevents/cs
 
 ## Postgres serving store
 
-After `make join`, load the joined directory into Postgres:
+After `make join`, load both `daily/` and `followup/` Parquet directories atomically into Postgres:
 
 ```bash
 docker compose up -d --wait postgres
 make postgres-init
-make load-historical ARGS="--input data/curated/flood_coverage/2025-07-05_2025-07-06"
+make load-historical ARGS="--input data/curated/disaster_coverage/2025-07-05_2025-07-06"
 ```
 
-Set `POSTGRES_URL` in `.env` for another database. Repeating a load updates the same keys.
-The writer preserves missing counts as null and streams rows in batches. Batch, streaming,
-and dashboard callers share the functions documented in [the serving contract](docs/postgres_contract.md).
-All three tables support optional five-digit county FIPS codes. Reads default to state
-rows; a county filter selects county rows. `make postgres-init` also upgrades the old
-state-only keys without deleting existing records. Batch v2 field names are accepted.
+Set `POSTGRES_URL` in `.env` for another database. Loading replaces the input's `coverage_date` range in one transaction across `historical_daily` and `historical_followup`. The writer preserves missing counts as null and streams rows in batches. Batch, streaming, and dashboard callers share the snake_case functions documented in [the serving contract](docs/postgres_contract.md). All four tables support optional five-digit county FIPS codes. Reads default to state rows and do not silently truncate; a county filter selects county rows.
 
 To run database integration tests, use an isolated test database:
 
@@ -90,9 +85,7 @@ To run database integration tests, use an isolated test database:
 make test-serving
 ```
 
-This uses the existing `.venv`, starts a temporary copy of the Compose Postgres service
-on a free local port, runs the full test suite, and removes only that test database.
-It does not require `uv` on your shell's PATH. To use a test database you already started:
+This starts a temporary copy of the Compose Postgres service on a free local port, runs the full test suite, and removes only that test database. To use a test database you already started:
 
 ```bash
 POSTGRES_TEST_DSN=postgresql://gdelt:gdelt@localhost:5432/gdelt uv run pytest tests/test_postgres.py -q

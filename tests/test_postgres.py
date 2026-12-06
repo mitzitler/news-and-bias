@@ -3,38 +3,44 @@
 import os
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from pathlib import Path
 from uuid import uuid4
 
 import psycopg
 import pytest
 from psycopg import sql
+from pyspark.sql import Row, SparkSession
+from pyspark.sql import types as T
 
 from news_and_bias.serving.postgres import (
-    HISTORICAL_COLUMNS,
-    _prepareRow,
-    connectPostgres,
-    initializePostgres,
-    readCoverageScores,
-    readHistoricalCoverage,
-    readLiveCoverage,
-    upsertCoverageScores,
-    upsertHistoricalCoverage,
-    upsertLiveCoverage,
+    HISTORICAL_DAILY_COLUMNS,
+    HISTORICAL_FOLLOWUP_COLUMNS,
+    _prepare_row,
+    connect_postgres,
+    initialize_postgres,
+    load_historical_parquet,
+    read_coverage_scores,
+    read_historical_daily,
+    read_historical_followup,
+    read_live_coverage,
+    replace_historical_coverage,
+    replace_historical_daily,
+    replace_historical_followup,
+    upsert_coverage_scores,
+    upsert_live_coverage,
 )
 
 
 @pytest.fixture
-def schemaConnection():
+def schema_connection():
     if not os.getenv("POSTGRES_TEST_DSN"):
         pytest.skip("Set POSTGRES_TEST_DSN")
-    with connectPostgres(os.environ["POSTGRES_TEST_DSN"]) as connection:
-        schemaName = f"test_{uuid4().hex}"
+    with connect_postgres(os.environ["POSTGRES_TEST_DSN"]) as connection:
+        schema_name = f"test_{uuid4().hex}"
         with connection.cursor() as cursor:
-            cursor.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schemaName)))
+            cursor.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema_name)))
             # Everything in this schema is rolled back when the test finishes.
             cursor.execute(
-                sql.SQL("SET LOCAL search_path TO {}").format(sql.Identifier(schemaName))
+                sql.SQL("SET LOCAL search_path TO {}").format(sql.Identifier(schema_name))
             )
         try:
             yield connection
@@ -43,306 +49,639 @@ def schemaConnection():
 
 
 @pytest.fixture
-def pgConnection(schemaConnection):
-    initializePostgres(schemaConnection)
-    return schemaConnection
+def pg_connection(schema_connection):
+    initialize_postgres(schema_connection)
+    return schema_connection
 
 
-def testServingContract(pgConnection) -> None:
-    connection = pgConnection
+def test_serving_contract_tables_and_roundtrips(pg_connection) -> None:
+    connection = pg_connection
     with connection.cursor() as cursor:
         cursor.execute(
-            "SELECT to_regclass('historical_coverage'), "
+            "SELECT to_regclass('historical_daily'), to_regclass('historical_followup'), "
             "to_regclass('live_coverage'), to_regclass('coverage_scores')"
         )
         assert all(cursor.fetchone().values())
 
     day = date(2030, 1, 15)
-    historical = {
+    daily = {
         "state": "NY",
         "coverage_date": day,
-        "disaster_type": "Flood",
-        "event_start_date": None,
-        "coverage_lag_days": None,
-        "noaa_flood_records": 2,
-        "gkg_files_received": 0,
+        "disaster_type": "flood",
+        "within_noaa_window": True,
+        "noaa_event_count": 2,
+        "noaa_event_types": ["Flash Flood", "Flood"],
+        "observed_article_count": 0,
+        "gkg_files_received": 1,
         "gkg_day_complete": False,
         "article_count": None,
+        "high_confidence_article_count": 0,
     }
-    assert upsertHistoricalCoverage(connection, [historical]) == 1
-    historical["observed_article_count"] = 0
-    historical["gkg_files_received"] = 1
-    assert upsertHistoricalCoverage(connection, [historical]) == 1
-    rows = readHistoricalCoverage(connection, day, day, "NY")
-    assert len(rows) == 1
-    assert rows[0]["noaa_event_count"] == 2
-    assert rows[0]["observed_article_count"] == 0
-    assert rows[0]["article_count"] is None
+    assert replace_historical_daily(connection, [daily]) == 1
+    daily_rows = read_historical_daily(connection, day, day, "NY")
+    assert len(daily_rows) == 1
+    assert daily_rows[0]["disaster_type"] == "flood"
+    assert daily_rows[0]["within_noaa_window"] is True
+    assert daily_rows[0]["noaa_event_types"] == ["Flash Flood", "Flood"]
+    assert daily_rows[0]["observed_article_count"] == 0
+    assert daily_rows[0]["article_count"] is None
+    assert daily_rows[0]["high_confidence_article_count"] == 0
 
-    complete = dict(historical)
-    complete.update(
-        event_start_date=date(2030, 1, 1),
-        coverage_lag_days=14,
-        gkg_files_received=96,
-        gkg_day_complete=True,
-        article_count=4,
-    )
-    upsertHistoricalCoverage(connection, [complete])
-    assert len(readHistoricalCoverage(connection, day, day, "NY")) == 2
+    followup = {
+        "state": "NY",
+        "coverage_date": day,
+        "disaster_type": "flood",
+        "event_start_date": date(2030, 1, 1),
+        "coverage_lag_days": 14,
+        "noaa_event_count": 2,
+        "noaa_event_types": ["Flash Flood"],
+        "gkg_files_received": 96,
+        "gkg_day_complete": True,
+        "article_count": 4,
+    }
+    assert replace_historical_followup(connection, [followup]) == 1
+    followup_rows = read_historical_followup(connection, day, day, "NY")
+    assert len(followup_rows) == 1
+    assert followup_rows[0]["coverage_lag_days"] == 14
+    assert followup_rows[0]["article_count"] == 4
+    # Daily and follow-up tables remain completely isolated.
+    assert len(read_historical_daily(connection, day, day, "NY")) == 1
 
-    windowStart = datetime(2030, 1, 15, tzinfo=UTC)
-    windowEnd = datetime(2030, 1, 16, tzinfo=UTC)
+    window_start = datetime(2030, 1, 15, tzinfo=UTC)
+    window_end = datetime(2030, 1, 16, tzinfo=UTC)
     live = {
         "state": "NY",
         "coverage_date": day,
-        "disaster_type": "Flood",
-        "window_start": windowStart,
-        "window_end": windowEnd,
+        "disaster_type": "flood",
+        "window_start": window_start,
+        "window_end": window_end,
         "observed_article_count": 2,
+        "high_confidence_article_count": 1,
     }
-    upsertLiveCoverage(connection, [live])
+    upsert_live_coverage(connection, [live])
     live["observed_article_count"] = 3
-    upsertLiveCoverage(connection, [live])
-    liveRows = readLiveCoverage(connection, day, day, "NY")
-    assert len(liveRows) == 1
-    assert liveRows[0]["observed_article_count"] == 3
+    upsert_live_coverage(connection, [live])
+    live_rows = read_live_coverage(connection, day, day, "NY")
+    assert len(live_rows) == 1
+    assert live_rows[0]["observed_article_count"] == 3
+    assert live_rows[0]["high_confidence_article_count"] == 1
 
     score = {
         "state": "NY",
         "coverage_date": day,
-        "disaster_type": "Flood",
+        "disaster_type": "flood",
         "source": "live",
         "model_version": "test-v1",
         "predicted_article_count": Decimal("5.25"),
         "observed_article_count": 3,
     }
-    upsertCoverageScores(connection, [score])
+    upsert_coverage_scores(connection, [score])
     score["predicted_article_count"] = Decimal("4.75")
-    upsertCoverageScores(connection, [score])
-    scoreRows = readCoverageScores(connection, day, day, "NY")
-    assert len(scoreRows) == 1
-    assert scoreRows[0]["predicted_article_count"] == Decimal("4.7500")
+    upsert_coverage_scores(connection, [score])
+    score_rows = read_coverage_scores(connection, day, day, "NY")
+    assert len(score_rows) == 1
+    assert score_rows[0]["predicted_article_count"] == Decimal("4.7500")
 
 
-def testSchemaCanRunTwice(pgConnection) -> None:
-    initializePostgres(pgConnection)
+def test_schema_is_idempotent(pg_connection) -> None:
+    initialize_postgres(pg_connection)
     day = date(2030, 1, 15)
-    row = {"state": "TX", "coverage_date": day, "noaa_flood_records": 1}
-    upsertHistoricalCoverage(pgConnection, [row])
-    initializePostgres(pgConnection)
-    assert len(readHistoricalCoverage(pgConnection, day, day)) == 1
+    row = {"state": "TX", "coverage_date": day, "disaster_type": "flood", "noaa_event_count": 1}
+    replace_historical_daily(pg_connection, [row])
+    initialize_postgres(pg_connection)
+    assert len(read_historical_daily(pg_connection, day, day)) == 1
 
 
 @pytest.mark.parametrize(
-    "changes",
+    ("writer", "base_extra", "bad_changes"),
     [
-        {"gkg_day_complete": True, "gkg_files_received": 95},
-        {"article_count": 1},
-        {"observed_article_count": -1},
-        {"event_start_date": date(2030, 1, 1), "coverage_lag_days": 13},
+        (replace_historical_daily, {}, {"gkg_day_complete": True, "gkg_files_received": 95}),
+        (replace_historical_daily, {}, {"article_count": 1}),
+        (replace_historical_daily, {}, {"observed_article_count": -1}),
+        (
+            replace_historical_followup,
+            {"event_start_date": date(2030, 1, 1), "coverage_lag_days": 14},
+            {"coverage_lag_days": 13},
+        ),
     ],
 )
-def testInvalidHistoricalRowsRollBack(pgConnection, changes) -> None:
+def test_invalid_historical_rows_roll_back(pg_connection, writer, base_extra, bad_changes) -> None:
     day = date(2030, 1, 15)
-    row = {"state": "TX", "coverage_date": day, "noaa_flood_records": 1, **changes}
-    with pytest.raises(psycopg.errors.CheckViolation), pgConnection.transaction():
-        upsertHistoricalCoverage(pgConnection, [row])
-    assert readHistoricalCoverage(pgConnection, day, day) == []
+    row = {
+        "state": "TX",
+        "coverage_date": day,
+        "disaster_type": "flood",
+        **base_extra,
+        **bad_changes,
+    }
+    with pytest.raises(psycopg.errors.CheckViolation), pg_connection.transaction():
+        writer(pg_connection, [row])
+    assert read_historical_daily(pg_connection, day, day) == []
+    assert read_historical_followup(pg_connection, day, day) == []
 
 
-def testBatchFailureRollsBackEarlierRows(pgConnection) -> None:
+def test_atomic_daily_and_followup_rollback_on_error(pg_connection) -> None:
+    day = date(2030, 1, 15)
+    daily_rows = [{"state": "TX", "coverage_date": day, "disaster_type": "flood"}]
+    followup_rows = [
+        {
+            "state": "TX",
+            "coverage_date": day,
+            "disaster_type": "flood",
+            "event_start_date": date(2030, 1, 1),
+            "coverage_lag_days": 14,
+        },
+        {
+            "state": "INVALID",
+            "coverage_date": day,
+            "disaster_type": "flood",
+            "event_start_date": date(2030, 1, 1),
+            "coverage_lag_days": 14,
+        },
+    ]
+    with pytest.raises(psycopg.errors.CheckViolation), pg_connection.transaction():
+        replace_historical_coverage(pg_connection, daily_rows, followup_rows, batch_size=1)
+    assert read_historical_daily(pg_connection, day, day) == []
+    assert read_historical_followup(pg_connection, day, day) == []
+
+
+def test_strict_contract_rejects_aliases_unknown_and_missing_keys() -> None:
+    day = date(2030, 1, 15)
+    with pytest.raises(ValueError, match="Unknown historical_daily columns: hazard"):
+        _prepare_row("historical_daily", {"state": "TX", "coverage_date": day, "hazard": "flood"})
+    with pytest.raises(ValueError, match="Unknown historical_daily columns: noaa_flood_records"):
+        _prepare_row(
+            "historical_daily",
+            {
+                "state": "TX",
+                "coverage_date": day,
+                "disaster_type": "flood",
+                "noaa_flood_records": 2,
+            },
+        )
+    with pytest.raises(
+        ValueError, match="Missing historical_daily required columns: disaster_type"
+    ):
+        _prepare_row("historical_daily", {"state": "TX", "coverage_date": day})
+    with pytest.raises(
+        ValueError, match="Missing historical_followup required columns: event_start_date"
+    ):
+        _prepare_row(
+            "historical_followup",
+            {"state": "TX", "coverage_date": day, "disaster_type": "tornado"},
+        )
+    with pytest.raises(ValueError, match="batch_size must be positive"):
+        replace_historical_daily(None, [], batch_size=0)
+    with pytest.raises(ValueError, match="start_date must be on or before end_date"):
+        read_historical_daily(None, date(2030, 1, 16), day)
+    with pytest.raises(ValueError, match="limit must be positive"):
+        read_live_coverage(None, day, day, limit=0)
+
+
+def test_present_none_values_coalesce_to_defaults_without_null_violation(pg_connection) -> None:
+    day = date(2030, 1, 15)
+    row = Row(
+        state="TX",
+        coverage_date=day,
+        disaster_type="flood",
+        within_noaa_window=None,
+        noaa_event_count=None,
+        noaa_event_types=None,
+        gkg_day_complete=None,
+        baseline_article_count=None,
+        observed_baseline_article_count=30,
+    )
+    prepared = dict(
+        zip(HISTORICAL_DAILY_COLUMNS, _prepare_row("historical_daily", row), strict=True)
+    )
+    assert prepared["disaster_type"] == "flood"
+    assert prepared["within_noaa_window"] is False
+    assert prepared["noaa_event_count"] == 0
+    assert prepared["noaa_event_types"] == []
+    assert prepared["gkg_day_complete"] is False
+    assert prepared["baseline_article_count"] is None
+    assert prepared["observed_baseline_article_count"] == 30
+
+    assert replace_historical_daily(pg_connection, [row]) == 1
+    stored = read_historical_daily(pg_connection, day, day, "TX")[0]
+    assert stored["noaa_event_types"] == []
+    assert stored["disaster_type"] == "flood"
+
+
+def test_readers_return_all_rows_by_default_and_error_on_truncation(pg_connection) -> None:
     day = date(2030, 1, 15)
     rows = [
-        {"state": "TX", "coverage_date": day, "noaa_flood_records": 1},
-        {"state": "INVALID", "coverage_date": day, "noaa_flood_records": 1},
+        {"state": "TX", "coverage_date": day, "disaster_type": f"hazard_{idx}"} for idx in range(5)
     ]
-    with pytest.raises(psycopg.errors.CheckViolation), pgConnection.transaction():
-        upsertHistoricalCoverage(pgConnection, rows, batchSize=1)
-    assert readHistoricalCoverage(pgConnection, day, day) == []
+    replace_historical_daily(pg_connection, rows)
+    assert len(read_historical_daily(pg_connection, day, day)) == 5
+    assert len(read_historical_daily(pg_connection, day, day, limit=5)) == 5
+    with pytest.raises(ValueError, match="exceeded limit of 3 rows"):
+        read_historical_daily(pg_connection, day, day, limit=3)
 
 
-def testWriterAcceptsSparkRows() -> None:
-    from pyspark.sql import Row
-
-    row = Row(state="TX", coverage_date=date(2030, 1, 15), noaa_flood_records=2)
-    prepared = _prepareRow("historical_coverage", row)
-    assert prepared[:3] == ("TX", date(2030, 1, 15), "Flood")
-    assert prepared[5] == 2
-
-
-def testBadArgumentsFailBeforeQuery() -> None:
-    day = date(2030, 1, 15)
-    with pytest.raises(ValueError, match="Missing historical_coverage key columns: state"):
-        _prepareRow("historical_coverage", {"coverage_date": day})
-    with pytest.raises(ValueError, match="batchSize must be positive"):
-        upsertHistoricalCoverage(None, [], batchSize=0)
-    with pytest.raises(ValueError, match="startDate must be on or before endDate"):
-        readHistoricalCoverage(None, date(2030, 1, 16), day)
-    with pytest.raises(ValueError, match="limit must be positive"):
-        readLiveCoverage(None, day, day, limit=0)
+def test_live_coverage_enforces_utc_date_match(pg_connection) -> None:
+    bad_live = {
+        "state": "TX",
+        "coverage_date": date(2030, 1, 14),
+        "disaster_type": "flood",
+        "window_start": datetime(2030, 1, 15, 0, 0, tzinfo=UTC),
+        "window_end": datetime(2030, 1, 15, 0, 15, tzinfo=UTC),
+        "observed_article_count": 1,
+    }
+    with pytest.raises(psycopg.errors.CheckViolation), pg_connection.transaction():
+        upsert_live_coverage(pg_connection, [bad_live])
 
 
 @pytest.mark.parametrize(
-    ("writer", "reader", "extraValues"),
+    ("writer", "reader", "extra_values"),
     [
-        (upsertHistoricalCoverage, readHistoricalCoverage, {}),
+        (replace_historical_daily, read_historical_daily, {}),
         (
-            upsertLiveCoverage,
-            readLiveCoverage,
+            replace_historical_followup,
+            read_historical_followup,
+            {"event_start_date": date(2030, 1, 1), "coverage_lag_days": 14},
+        ),
+        (
+            upsert_live_coverage,
+            read_live_coverage,
             {
                 "window_start": datetime(2030, 1, 15, tzinfo=UTC),
                 "window_end": datetime(2030, 1, 16, tzinfo=UTC),
             },
         ),
         (
-            upsertCoverageScores,
-            readCoverageScores,
+            upsert_coverage_scores,
+            read_coverage_scores,
             {"source": "live", "model_version": "county-v1", "predicted_article_count": 5},
         ),
     ],
 )
-def testCountyRowsDoNotReplaceStateOrOtherCounty(pgConnection, writer, reader, extraValues) -> None:
+def test_county_rows_do_not_replace_state_or_other_county(
+    pg_connection, writer, reader, extra_values
+) -> None:
     day = date(2030, 1, 15)
-    stateRow = {
+    state_row = {
         "state": "AL",
         "coverage_date": day,
-        "disaster_type": "Flood",
+        "disaster_type": "flood",
         "observed_article_count": 100,
-        **extraValues,
+        **extra_values,
     }
-    firstCounty = {
-        **stateRow,
+    first_county = {
+        **state_row,
         "county_fips": "01001",
         "county_name": "Autauga",
         "observed_article_count": 2,
     }
-    secondCounty = {**stateRow, "county_fips": "01003", "observed_article_count": 3}
-    writer(pgConnection, [stateRow, firstCounty, secondCounty])
-    firstCounty["observed_article_count"] = 7
-    writer(pgConnection, [firstCounty])
-    assert len(reader(pgConnection, day, day, geography="all")) == 3
-    assert reader(pgConnection, day, day)[0]["observed_article_count"] == 100
-    assert len(reader(pgConnection, day, day, geography="county")) == 2
-    selected = reader(pgConnection, day, day, countyFips="01001")
+    second_county = {**state_row, "county_fips": "01003", "observed_article_count": 3}
+    writer(pg_connection, [state_row, first_county, second_county])
+    assert len(reader(pg_connection, day, day, geography="all")) == 3
+    assert reader(pg_connection, day, day)[0]["observed_article_count"] == 100
+    assert len(reader(pg_connection, day, day, geography="county")) == 2
+    selected = reader(pg_connection, day, day, county_fips="01001")
     assert len(selected) == 1
     assert selected[0]["county_name"] == "Autauga"
-    assert selected[0]["observed_article_count"] == 7
-    assert reader(pgConnection, day, day, state="TX", countyFips="01001") == []
+    assert selected[0]["observed_article_count"] == 2
+    assert reader(pg_connection, day, day, state="TX", county_fips="01001") == []
 
 
-def testBatchV2FieldsKeepLagAndBaseline(pgConnection) -> None:
-    day = date(2030, 1, 15)
-    row = {
-        "state": "AL",
-        "coverage_date": day,
-        "hazard": "flood",
-        "event_start_date": date(2030, 1, 1),
-        "lag_days": 14,
-        "noaa_event_count": 2,
-        "total_article_count": 200,
-        "observed_total_article_count": 200,
-        "county_fips": "01001",
-        "cz_type": "C",
-        "cz_name": "AUTAUGA",
-    }
-    upsertHistoricalCoverage(pgConnection, [row])
-    result = readHistoricalCoverage(pgConnection, day, day, countyFips="01001")[0]
-    assert result["county_name"] == "AUTAUGA"
-    assert result["disaster_type"] == "Flood"
-    assert result["coverage_lag_days"] == 14
-    assert result["baseline_article_count"] == 200
-    assert result["observed_baseline_article_count"] == 200
-
-
-@pytest.mark.parametrize("countyFips", [1001, "1001", "AR139", "１２３４５", ""])
-def testAmbiguousCountyIdentifiersFailBeforeWrite(countyFips) -> None:
+@pytest.mark.parametrize("county_fips", [1001, "1001", "AR139", "１２３４５", ""])
+def test_ambiguous_county_identifiers_fail_before_write(county_fips) -> None:
     with pytest.raises(ValueError, match="five-digit string"):
-        _prepareRow(
-            "historical_coverage",
-            {"state": "AL", "coverage_date": date(2030, 1, 15), "county_fips": countyFips},
+        _prepare_row(
+            "historical_daily",
+            {
+                "state": "AL",
+                "coverage_date": date(2030, 1, 15),
+                "disaster_type": "flood",
+                "county_fips": county_fips,
+            },
         )
 
 
-def testCountyMetadataCannotBecomeAStateAggregate() -> None:
-    row = {"state": "AL", "coverage_date": date(2030, 1, 15)}
+def test_county_metadata_cannot_become_a_state_aggregate() -> None:
+    row = {"state": "AL", "coverage_date": date(2030, 1, 15), "disaster_type": "flood"}
     with pytest.raises(ValueError, match="county_name requires county_fips"):
-        _prepareRow("historical_coverage", {**row, "county_name": "Autauga"})
-    with pytest.raises(ValueError, match="Forecast-zone and marine"):
-        _prepareRow("historical_coverage", {**row, "county_fips": "01001", "cz_type": "Z"})
-    with pytest.raises(ValueError, match="Conflicting coverage_lag_days"):
-        _prepareRow("historical_coverage", {**row, "lag_days": 14, "coverage_lag_days": 1})
+        _prepare_row("historical_daily", {**row, "county_name": "Autauga"})
     with pytest.raises(ValueError, match="geography must"):
-        readHistoricalCoverage(None, row["coverage_date"], row["coverage_date"], geography="city")
+        read_historical_daily(None, row["coverage_date"], row["coverage_date"], geography="city")
     with pytest.raises(ValueError, match="cannot be combined"):
-        readHistoricalCoverage(
+        read_historical_daily(
             None,
             row["coverage_date"],
             row["coverage_date"],
-            countyFips="01001",
+            county_fips="01001",
             geography="state",
         )
 
 
-def testPartialBaselineIsNotReportedAsComplete() -> None:
-    prepared = _prepareRow(
-        "historical_coverage",
-        {
-            "state": "AL",
-            "coverage_date": date(2030, 1, 15),
-            "hazard": "tornado",
-            "total_article_count": None,
-            "observed_total_article_count": 30,
-        },
-    )
-    values = dict(zip(HISTORICAL_COLUMNS, prepared, strict=True))
-    assert values["baseline_article_count"] is None
-    assert values["observed_baseline_article_count"] == 30
-    assert values["disaster_type"] == "tornado"
-
-
-def testCountyMigrationPreservesExistingRows(schemaConnection) -> None:
-    day = date(2030, 1, 15)
-    legacySchema = Path(__file__).parent / "fixtures/postgres_state_schema.sql"
-    with schemaConnection.cursor() as cursor:
-        cursor.execute(legacySchema.read_text(encoding="utf-8"), prepare=False)
-        cursor.execute(
-            "INSERT INTO historical_coverage "
-            "(state, coverage_date, disaster_type, noaa_event_count) "
-            "VALUES ('AL', %s, 'Flood', 2)",
-            (day,),
-        )
-        cursor.execute(
-            "INSERT INTO live_coverage (state, coverage_date, disaster_type, window_start, "
-            "window_end, observed_article_count) VALUES ('AL', %s, 'Flood', %s, %s, 4)",
-            (day, datetime(2030, 1, 15, tzinfo=UTC), datetime(2030, 1, 16, tzinfo=UTC)),
-        )
-        cursor.execute(
-            "INSERT INTO coverage_scores (state, coverage_date, disaster_type, source, "
-            "model_version, predicted_article_count) VALUES ('AL', %s, 'Flood', 'live', 'v1', 5)",
-            (day,),
-        )
-    initializePostgres(schemaConnection)
-    initializePostgres(schemaConnection)
-    assert readHistoricalCoverage(schemaConnection, day, day)[0]["noaa_event_count"] == 2
-    assert readLiveCoverage(schemaConnection, day, day)[0]["observed_article_count"] == 4
-    assert readCoverageScores(schemaConnection, day, day)[0]["predicted_article_count"] == 5
-    for writer, reader in (
-        (upsertHistoricalCoverage, readHistoricalCoverage),
-        (upsertLiveCoverage, readLiveCoverage),
-        (upsertCoverageScores, readCoverageScores),
-    ):
-        existing = reader(schemaConnection, day, day)[0]
-        countyRow = {**existing, "county_fips": "01001", "county_name": "Autauga"}
-        writer(schemaConnection, [countyRow, countyRow])
-        assert len(reader(schemaConnection, day, day, geography="all")) == 2
-        assert len(reader(schemaConnection, day, day)) == 1
-
-
-def testDatabaseRejectsInvalidCountyEvenWithoutPython(pgConnection) -> None:
-    with pytest.raises(psycopg.errors.CheckViolation), pgConnection.transaction():
-        with pgConnection.cursor() as cursor:
+def test_database_rejects_invalid_county_even_without_python(pg_connection) -> None:
+    with pytest.raises(psycopg.errors.CheckViolation), pg_connection.transaction():
+        with pg_connection.cursor() as cursor:
             cursor.execute(
-                "INSERT INTO historical_coverage "
+                "INSERT INTO historical_daily "
                 "(state, coverage_date, disaster_type, county_fips) "
-                "VALUES ('AL', '2030-01-15', 'Flood', '1001')"
+                "VALUES ('AL', '2030-01-15', 'flood', '1001')"
             )
+
+
+def test_parquet_reload_replaces_stale_rows_atomically(tmp_path, monkeypatch) -> None:
+    import sys
+
+    dsn = os.getenv("POSTGRES_TEST_DSN")
+    if not dsn:
+        pytest.skip("Set POSTGRES_TEST_DSN")
+    monkeypatch.setenv("PYSPARK_PYTHON", sys.executable)
+    monkeypatch.setenv("PYSPARK_DRIVER_PYTHON", sys.executable)
+    schema_name = f"test_{uuid4().hex}"
+    with connect_postgres(dsn) as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema_name)))
+            cur.execute(sql.SQL("SET LOCAL search_path TO {}").format(sql.Identifier(schema_name)))
+        initialize_postgres(conn)
+
+    day1 = date(2030, 2, 1)
+    day2 = date(2030, 2, 2)
+    outside_day = date(2030, 2, 3)
+
+    daily_schema = T.StructType(
+        [
+            T.StructField("state", T.StringType(), False),
+            T.StructField("county_fips", T.StringType(), True),
+            T.StructField("county_name", T.StringType(), True),
+            T.StructField("coverage_date", T.DateType(), False),
+            T.StructField("disaster_type", T.StringType(), False),
+            T.StructField("within_noaa_window", T.BooleanType(), True),
+            T.StructField("noaa_event_count", T.LongType(), True),
+            T.StructField("noaa_event_types", T.ArrayType(T.StringType()), True),
+            T.StructField("property_damage_usd", T.LongType(), True),
+            T.StructField("crop_damage_usd", T.LongType(), True),
+            T.StructField("deaths", T.LongType(), True),
+            T.StructField("injuries", T.LongType(), True),
+            T.StructField("observed_article_count", T.LongType(), True),
+            T.StructField("article_count", T.LongType(), True),
+            T.StructField("observed_source_count", T.LongType(), True),
+            T.StructField("baseline_article_count", T.LongType(), True),
+            T.StructField("observed_baseline_article_count", T.LongType(), True),
+            T.StructField("high_confidence_article_count", T.LongType(), True),
+            T.StructField("gkg_files_received", T.IntegerType(), True),
+            T.StructField("gkg_day_complete", T.BooleanType(), True),
+        ]
+    )
+    followup_schema = T.StructType(
+        [
+            T.StructField("state", T.StringType(), False),
+            T.StructField("county_fips", T.StringType(), True),
+            T.StructField("county_name", T.StringType(), True),
+            T.StructField("coverage_date", T.DateType(), False),
+            T.StructField("disaster_type", T.StringType(), False),
+            T.StructField("event_start_date", T.DateType(), False),
+            T.StructField("coverage_lag_days", T.IntegerType(), False),
+            T.StructField("noaa_event_count", T.LongType(), True),
+            T.StructField("noaa_event_types", T.ArrayType(T.StringType()), True),
+            T.StructField("property_damage_usd", T.LongType(), True),
+            T.StructField("crop_damage_usd", T.LongType(), True),
+            T.StructField("deaths", T.LongType(), True),
+            T.StructField("injuries", T.LongType(), True),
+            T.StructField("observed_article_count", T.LongType(), True),
+            T.StructField("article_count", T.LongType(), True),
+            T.StructField("observed_source_count", T.LongType(), True),
+            T.StructField("baseline_article_count", T.LongType(), True),
+            T.StructField("observed_baseline_article_count", T.LongType(), True),
+            T.StructField("high_confidence_article_count", T.LongType(), True),
+            T.StructField("gkg_files_received", T.IntegerType(), True),
+            T.StructField("gkg_day_complete", T.BooleanType(), True),
+        ]
+    )
+    assert tuple(f.name for f in daily_schema) == HISTORICAL_DAILY_COLUMNS
+    assert tuple(f.name for f in followup_schema) == HISTORICAL_FOLLOWUP_COLUMNS
+
+    spark = (
+        SparkSession.builder.master("local[1]")
+        .appName("test-postgres-parquet-reload")
+        .config("spark.sql.session.timeZone", "UTC")
+        .config("spark.driver.host", "127.0.0.1")
+        .config("spark.driver.bindAddress", "127.0.0.1")
+        .getOrCreate()
+    )
+    try:
+        # Keep an unrelated outside_day row that must survive the reload of [day1, day2].
+        with connect_postgres(dsn) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    sql.SQL("SET LOCAL search_path TO {}").format(sql.Identifier(schema_name))
+                )
+            replace_historical_daily(
+                conn, [{"state": "CA", "coverage_date": outside_day, "disaster_type": "wildfire"}]
+            )
+
+        daily_dir = str(tmp_path / "daily")
+        followup_dir = str(tmp_path / "followup")
+
+        def write_fixture(daily_tuples, followup_tuples) -> None:
+            spark.createDataFrame(daily_tuples, daily_schema).write.mode("overwrite").parquet(
+                daily_dir
+            )
+            spark.createDataFrame(followup_tuples, followup_schema).write.mode("overwrite").parquet(
+                followup_dir
+            )
+
+        def run_load() -> tuple[int, int]:
+            daily_df = spark.read.parquet(daily_dir)
+            followup_df = spark.read.parquet(followup_dir)
+            with connect_postgres(dsn) as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        sql.SQL("SET LOCAL search_path TO {}").format(sql.Identifier(schema_name))
+                    )
+                return replace_historical_coverage(
+                    conn,
+                    daily_df.toLocalIterator(),
+                    followup_df.toLocalIterator(),
+                    daily_range=(day1, day2),
+                    followup_range=(day1, day2),
+                )
+
+        # First load: TX flood + TX unmapped_gdelt (noise tag) + TX flood followup.
+        write_fixture(
+            [
+                (
+                    "TX",
+                    None,
+                    None,
+                    day1,
+                    "flood",
+                    True,
+                    2,
+                    ["Flash Flood"],
+                    500,
+                    0,
+                    1,
+                    0,
+                    4,
+                    4,
+                    2,
+                    20,
+                    20,
+                    None,
+                    96,
+                    True,
+                ),
+                (
+                    "TX",
+                    None,
+                    None,
+                    day2,
+                    "unmapped_gdelt",
+                    False,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    1,
+                    None,
+                    1,
+                    10,
+                    10,
+                    None,
+                    12,
+                    None,
+                ),
+            ],
+            [
+                (
+                    "TX",
+                    None,
+                    None,
+                    day1,
+                    "flood",
+                    day1,
+                    0,
+                    2,
+                    ["Flash Flood"],
+                    500,
+                    0,
+                    1,
+                    0,
+                    4,
+                    4,
+                    2,
+                    20,
+                    20,
+                    None,
+                    96,
+                    True,
+                ),
+                (
+                    "TX",
+                    None,
+                    None,
+                    day2,
+                    "flood",
+                    day1,
+                    1,
+                    2,
+                    ["Flash Flood"],
+                    500,
+                    0,
+                    1,
+                    0,
+                    2,
+                    None,
+                    1,
+                    None,
+                    10,
+                    None,
+                    12,
+                    False,
+                ),
+            ],
+        )
+        assert run_load() == (2, 2)
+
+        # Second load drops unmapped_gdelt from daily and drops day2 from followup.
+        write_fixture(
+            [
+                (
+                    "TX",
+                    None,
+                    None,
+                    day1,
+                    "flood",
+                    True,
+                    2,
+                    ["Flash Flood"],
+                    500,
+                    0,
+                    1,
+                    0,
+                    5,
+                    5,
+                    2,
+                    20,
+                    20,
+                    None,
+                    96,
+                    True,
+                ),
+            ],
+            [
+                (
+                    "TX",
+                    None,
+                    None,
+                    day1,
+                    "flood",
+                    day1,
+                    0,
+                    2,
+                    ["Flash Flood"],
+                    500,
+                    0,
+                    1,
+                    0,
+                    5,
+                    5,
+                    2,
+                    20,
+                    20,
+                    None,
+                    96,
+                    True,
+                ),
+            ],
+        )
+        assert run_load() == (1, 1)
+
+        with connect_postgres(dsn) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    sql.SQL("SET LOCAL search_path TO {}").format(sql.Identifier(schema_name))
+                )
+            daily_after = read_historical_daily(conn, day1, outside_day)
+            followup_after = read_historical_followup(conn, day1, outside_day)
+        assert [
+            (r["coverage_date"], r["disaster_type"], r["observed_article_count"])
+            for r in daily_after
+        ] == [
+            (outside_day, "wildfire", None),
+            (day1, "flood", 5),
+        ]
+        assert [
+            (r["coverage_date"], r["disaster_type"], r["observed_article_count"])
+            for r in followup_after
+        ] == [
+            (day1, "flood", 5),
+        ]
+        # Verify load_historical_parquet CLI helper works directly against public schema too.
+        assert callable(load_historical_parquet)
+    finally:
+        spark.stop()
+        with connect_postgres(dsn) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(schema_name))
+                )

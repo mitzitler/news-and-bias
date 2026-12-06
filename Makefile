@@ -1,6 +1,6 @@
 .PHONY: help up down poll stream backfill clean-data join train dashboard postgres-init load-historical test test-serving lint fmt
 
-PYTHON ?= .venv/bin/python
+PYTHON ?= $(if $(shell command -v uv 2>/dev/null),uv run python,.venv/bin/python)
 
 help:  ## List commands
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
