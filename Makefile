@@ -1,4 +1,4 @@
-.PHONY: help up down poll stream backfill clean-data join train dashboard test lint fmt
+.PHONY: help up down poll stream backfill clean-data join train dashboard audit-tags test lint fmt
 
 help:  ## List commands
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -29,6 +29,9 @@ train:  ## Batch layer: train and save the model
 
 dashboard:  ## Serving layer: run the Streamlit dashboard
 	uv run streamlit run dashboard/app.py
+
+audit-tags:  ## Analysis: audit GDELT NATURAL_DISASTER_* tags -> docs/gdelt_tag_audit.md
+	uv run python scripts/gdelt_tag_audit.py $(ARGS)
 
 test:  ## Run tests
 	uv run pytest || [ $$? -eq 5 ]
