@@ -33,8 +33,16 @@ def archive_counts(archives: DataFrame) -> DataFrame:
     )
 
 
-def daily_news_baseline(articles: DataFrame) -> DataFrame:
-    return articles.groupBy("state", "coverage_date").agg(
+def county_articles(articles: DataFrame) -> DataFrame:
+    return articles.withColumn("county_fips", F.explode("county_fips_codes"))
+
+
+def daily_news_baseline(articles: DataFrame, *, county: bool = False) -> DataFrame:
+    keys = ["state", "coverage_date"]
+    if county:
+        articles = county_articles(articles)
+        keys.append("county_fips")
+    return articles.groupBy(*keys).agg(
         F.count_distinct("article_url").alias("observed_total_article_count")
     )
 
@@ -95,6 +103,12 @@ def main() -> None:
             .write.mode("overwrite")
             .partitionBy("coverage_date")
             .parquet(f"{root}/clean/gdelt_baseline")
+        )
+        (
+            daily_news_baseline(articles, county=True)
+            .write.mode("overwrite")
+            .partitionBy("coverage_date")
+            .parquet(f"{root}/clean/gdelt_county_baseline")
         )
         articles.unpersist()
         archive_counts(archives).write.mode("overwrite").parquet(f"{root}/clean/gdelt_days")

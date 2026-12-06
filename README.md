@@ -62,25 +62,68 @@ events and flags malformed damage amounts, which stay null in accepted events.
 and `cz_type` (C = county/parish, Z = forecast zone, M = marine). `county_fips` is the five-digit
 state-plus-county identifier only for C records with valid codes; it stays null for zones and
 marine areas. Missing or malformed geography is flagged in `quality_issues` without dropping
-an otherwise valid event. County detail remains in this event-level table even though the current
-curated coverage summaries aggregate by state. The original CSV archives are retained unchanged.
+an otherwise valid event. The original CSV archives are retained unchanged.
+
+GDELT clean disaster rows also retain `county_fips_codes`, a deduplicated list per article-state.
+Only US city/landmark ADM2 codes agreeing with the reported state are converted (e.g. `AL003`
+becomes `01003`). State-only mentions and invalid/mismatched county codes have no county match;
+their articles still contribute to the state totals. City names are not used as county names.
+`clean/gdelt_county_baseline` counts all distinct URLs mentioning each county per UTC day.
+Rerun `make clean-data` when upgrading old clean files to this schema.
 
 The join writes two Parquet tables under `curated/disaster_coverage/2025-07-05_2025-07-05/`.
 
-- `daily` has a row per state, UTC date, and hazard when either a NOAA event begins or GDELT
+- `daily` has a row per state, optional county, UTC date, and `disaster_type` when either a NOAA event begins or GDELT
   records disaster coverage. `within_noaa_window` indicates whether a NOAA event of the same
-  hazard began in the state on that date or in the previous 14 days.
-- `followup` has 15 points per state, NOAA onset date, and hazard. `lag_days` runs from 0 to 14.
+  hazard began in the same geography on that date or in the previous 14 days.
+- `followup` has 15 points per state, optional county, NOAA onset date, and disaster type.
+  `coverage_lag_days` runs from 0 to 14.
   The same article can appear in overlapping onset groups, so counts across those groups cannot
   be added to measure unique coverage. NOAA impact totals describe the onset group and repeat
   across its lag rows.
-- `coverage_share` is the fraction of all articles mentioning the state that day tagged with the
-  hazard. A URL can count in multiple hazards. State and hazard matches indicate candidate coverage.
+- Compute coverage share as `article_count / baseline_article_count` when the baseline is positive;
+  otherwise it is null. It is not a stored column in the serving contract. A URL can count in
+  multiple hazards. Geography and hazard matches indicate candidate coverage, not a verified
+  article-to-event link.
   The crosswalk in `hazards.py` groups tag variants and keeps unmatched NOAA and GDELT categories
   separate. Original labels remain in the clean tables.
-- `article_count` and `coverage_share` require all 96 GDELT archive slots. A partial day's counts
-  are available as `observed_article_count` and `observed_total_article_count`. Missing days remain
-  null, and `coverage_share` is also null when the total article count is zero.
+- `article_count` and `baseline_article_count` require all 96 GDELT archive slots. A partial day's
+  counts are available as `observed_article_count` and `observed_baseline_article_count`.
+  Missing days remain null. `high_confidence_article_count` stays null for Bundle 8 to populate.
+
+### County matching and state fallback
+
+Both tables contain **two separate geographic views**. A non-null `county_fips` means an exact
+county-code join, using only NOAA C records and articles mentioning that county. Null `county_fips`
+means the all-article/all-event state aggregate, the fallback for missing county information and
+NOAA forecast zones/marine records within the supported states. County names come from NOAA when
+available; the numeric code remains the key. County rows without a NOAA match are retained too.
+
+Never add county rows to state totals: they overlap. Choose one geographic view. A state-only
+article is not copied into every county, and a zero county count means no matching county-tagged
+articles in the observed files, not proof that a disaster was unreported. Automated geocoding and
+disaster tags can be wrong; the original tags are retained for the separate confidence-scoring work.
+
+### Postgres handoff (requires Bundle 1 / PR #5)
+
+After the serving schema and connection helpers are available, initialize a local database and load
+the **complete** selected date range, not a filtered subset:
+
+```bash
+make postgres-init
+make load-batch ARGS="--input data/curated/disaster_coverage/2025-07-05_2025-07-05 --start 2025-07-05 --end 2025-07-05"
+```
+
+The Parquet files use the exact stored column names from Bundle 1, including lowercase
+`disaster_type`, `coverage_lag_days`, `within_noaa_window`, and `noaa_event_types`.
+`load-batch` uses the shared connection helper and column contract, streams Spark partitions to
+Postgres COPY, and replaces both tables in one transaction. Daily rows are replaced by coverage
+date; follow-ups by **event-start date**, preserving other onsets whose follow-up windows overlap.
+Explicit date bounds also remove stale rows when the new result is empty. A failed second table
+rolls back both writes. This loader only replaces historical tables, never live counts or scores.
+
+Run `POSTGRES_TEST_DSN=<isolated-test-dsn> uv run pytest tests/test_batch_load.py -q` with Bundle 1
+present to check county round-trips, replay, rollback, empty reloads, and overlapping cohorts.
 
 Field references are the [GDELT GKG codebook](https://data.gdeltproject.org/documentation/GDELT-Global_Knowledge_Graph_Codebook-V2.pdf)
 and [NOAA bulk CSV guide](https://www.ncei.noaa.gov/pub/data/swdi/stormevents/csvfiles/Storm-Data-Bulk-csv-Format.pdf).

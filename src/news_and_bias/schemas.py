@@ -7,6 +7,7 @@ GKG_ARTICLE_SCHEMA = T.StructType(
         T.StructField("article_url", T.StringType(), False),
         T.StructField("source_domain", T.StringType(), False),
         T.StructField("disaster_themes", T.ArrayType(T.StringType(), False), False),
+        T.StructField("county_fips_codes", T.ArrayType(T.StringType(), False), False),
     ]
 )
 

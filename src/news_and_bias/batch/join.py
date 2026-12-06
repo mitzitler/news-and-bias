@@ -8,6 +8,7 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql import types as T
 
+from news_and_bias.batch.clean import county_articles
 from news_and_bias.config import FOLLOWUP_DAYS, data_root, date_range_arguments
 from news_and_bias.hazards import NOAA_HAZARDS, gkg_hazards
 
@@ -52,12 +53,15 @@ def summarize_coverage(noaa: DataFrame, gdelt: DataFrame, archive_days: DataFram
     )
 
 
-def aggregate_noaa(events: DataFrame) -> DataFrame:
+def aggregate_noaa(events: DataFrame, *, county: bool = False) -> DataFrame:
+    keys = [*HAZARD_KEYS, "county_fips"] if county else HAZARD_KEYS
+    if county:
+        events = events.filter((F.col("cz_type") == "C") & F.col("county_fips").isNotNull())
     mapping = F.create_map(*[F.lit(value) for pair in NOAA_HAZARDS.items() for value in pair])
     return (
         events.dropDuplicates(["event_id"])
         .withColumn("hazard", F.coalesce(mapping[F.lower("event_type")], F.lit("unmapped_noaa")))
-        .groupBy(*HAZARD_KEYS)
+        .groupBy(*keys)
         .agg(
             F.count("event_id").alias("noaa_event_count"),
             F.sort_array(F.collect_set("event_type")).alias("noaa_event_types"),
@@ -69,11 +73,14 @@ def aggregate_noaa(events: DataFrame) -> DataFrame:
     )
 
 
-def aggregate_disaster_news(articles: DataFrame) -> DataFrame:
+def aggregate_disaster_news(articles: DataFrame, *, county: bool = False) -> DataFrame:
+    keys = [*HAZARD_KEYS, "county_fips"] if county else HAZARD_KEYS
+    if county:
+        articles = county_articles(articles)
     groups = F.udf(gkg_hazards, T.ArrayType(T.StringType(), False))
     return (
         articles.withColumn("hazard", F.explode(groups("disaster_themes")))
-        .groupBy(*HAZARD_KEYS)
+        .groupBy(*keys)
         .agg(
             F.count_distinct("article_url").alias("observed_article_count"),
             F.count_distinct("source_domain").alias("observed_source_count"),
@@ -82,9 +89,10 @@ def aggregate_disaster_news(articles: DataFrame) -> DataFrame:
 
 
 def add_news_metrics(rows: DataFrame, baseline: DataFrame, archive_days: DataFrame) -> DataFrame:
+    keys = [*KEYS, "county_fips"] if "county_fips" in rows.columns else KEYS
     counts = ("observed_article_count", "observed_source_count", "observed_total_article_count")
     result = (
-        rows.join(baseline, KEYS, "left")
+        rows.join(baseline, keys, "left")
         .join(archive_days, "coverage_date", "left")
         .fillna(0, subset=["gkg_files_received"])
     )
@@ -121,10 +129,9 @@ def daily_coverage(
     archive_days: DataFrame,
     event_days: DataFrame,
 ) -> DataFrame:
-    windows = (
-        event_days.select(*HAZARD_KEYS).distinct().withColumn("within_noaa_window", F.lit(True))
-    )
-    daily = noaa.join(news, HAZARD_KEYS, "full").join(windows, HAZARD_KEYS, "left")
+    keys = [*HAZARD_KEYS, "county_fips"] if "county_fips" in noaa.columns else HAZARD_KEYS
+    windows = event_days.select(*keys).distinct().withColumn("within_noaa_window", F.lit(True))
+    daily = noaa.join(news, keys, "full").join(windows, keys, "left")
     return add_news_metrics(daily, baseline, archive_days).fillna(
         {"noaa_event_count": 0, "within_noaa_window": False}
     )
@@ -133,8 +140,46 @@ def daily_coverage(
 def followup_coverage(
     event_days: DataFrame, news: DataFrame, baseline: DataFrame, archive_days: DataFrame
 ) -> DataFrame:
-    joined = event_days.join(news, HAZARD_KEYS, "left")
+    keys = [*HAZARD_KEYS, "county_fips"] if "county_fips" in event_days.columns else HAZARD_KEYS
+    joined = event_days.join(news, keys, "left")
     return add_news_metrics(joined, baseline, archive_days)
+
+
+def serving_columns(rows: DataFrame, county_names: DataFrame, *, followup: bool) -> DataFrame:
+    """Project the explicit Bundle 1 contract; ratios can be computed from stored counts."""
+    if "county_fips" in rows.columns:
+        rows = rows.join(county_names, ["state", "county_fips"], "left")
+    else:
+        rows = rows.withColumn("county_fips", F.lit(None).cast("string")).withColumn(
+            "county_name", F.lit(None).cast("string")
+        )
+    temporal = (
+        [F.col("event_start_date"), F.col("lag_days").alias("coverage_lag_days")]
+        if followup
+        else [F.col("within_noaa_window")]
+    )
+    return rows.select(
+        "state",
+        "county_fips",
+        "county_name",
+        "coverage_date",
+        F.col("hazard").alias("disaster_type"),
+        *temporal,
+        "noaa_event_count",
+        F.coalesce("noaa_event_types", F.array().cast("array<string>")).alias("noaa_event_types"),
+        "property_damage_usd",
+        "crop_damage_usd",
+        "deaths",
+        "injuries",
+        "observed_article_count",
+        "article_count",
+        "observed_source_count",
+        F.col("total_article_count").alias("baseline_article_count"),
+        F.col("observed_total_article_count").alias("observed_baseline_article_count"),
+        F.lit(None).cast("long").alias("high_confidence_article_count"),
+        F.col("gkg_files_received").cast("int").alias("gkg_files_received"),
+        "gkg_day_complete",
+    )
 
 
 def main() -> None:
@@ -151,25 +196,39 @@ def main() -> None:
         selected = day.between(start, end)
         followup = day.between(start, end + timedelta(days=FOLLOWUP_DAYS))
         recent = day.between(start - timedelta(days=FOLLOWUP_DAYS), end)
-        noaa = aggregate_noaa(spark.read.parquet(f"{root}/clean/noaa_events").where(recent)).cache()
-        news = aggregate_disaster_news(
-            spark.read.parquet(f"{root}/clean/gdelt_disasters").where(followup)
-        ).cache()
-        baseline = spark.read.parquet(f"{root}/clean/gdelt_baseline").where(followup)
+        events = spark.read.parquet(f"{root}/clean/noaa_events")
+        county_names = (
+            events.filter(F.col("county_fips").isNotNull())
+            .groupBy("state", "county_fips")
+            .agg(F.min("cz_name").alias("county_name"))
+        )
+        articles = spark.read.parquet(f"{root}/clean/gdelt_disasters").where(followup)
         archive_days = spark.read.parquet(f"{root}/clean/gdelt_days").where(followup)
-        event_days = expand_event_days(noaa)
-        daily = daily_coverage(
-            noaa.where(selected), news.where(selected), baseline, archive_days, event_days
-        )
-        timeline = followup_coverage(
-            event_days.where(F.col("event_start_date").between(start, end)),
-            news,
-            baseline,
-            archive_days,
-        )
         output = f"{root}/curated/disaster_coverage/{start}_{end}"
-        daily.write.mode("overwrite").parquet(f"{output}/daily")
-        timeline.write.mode("overwrite").parquet(f"{output}/followup")
+        for county in (False, True):
+            noaa = aggregate_noaa(events.where(recent), county=county).cache()
+            news = aggregate_disaster_news(articles, county=county).cache()
+            baseline_name = "gdelt_county_baseline" if county else "gdelt_baseline"
+            baseline = spark.read.parquet(f"{root}/clean/{baseline_name}").where(followup)
+            event_days = expand_event_days(noaa)
+            daily = daily_coverage(
+                noaa.where(selected), news.where(selected), baseline, archive_days, event_days
+            )
+            timeline = followup_coverage(
+                event_days.where(F.col("event_start_date").between(start, end)),
+                news,
+                baseline,
+                archive_days,
+            )
+            mode = "append" if county else "overwrite"
+            serving_columns(daily, county_names, followup=False).write.mode(mode).parquet(
+                f"{output}/daily"
+            )
+            serving_columns(timeline, county_names, followup=True).write.mode(mode).parquet(
+                f"{output}/followup"
+            )
+            noaa.unpersist()
+            news.unpersist()
         print(f"Daily coverage and event follow-up written to {output}")
     finally:
         spark.stop()

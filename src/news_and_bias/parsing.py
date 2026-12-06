@@ -25,6 +25,16 @@ STATE_CODES = dict(
     ).split(",")
 )
 US_POSTAL_CODES = frozenset(STATE_CODES.values())
+STATE_FIPS = dict(
+    item.split(":")
+    for item in (
+        "AL:01,AK:02,AZ:04,AR:05,CA:06,CO:08,CT:09,DE:10,DC:11,FL:12,GA:13,"
+        "HI:15,ID:16,IL:17,IN:18,IA:19,KS:20,KY:21,LA:22,ME:23,MD:24,MA:25,"
+        "MI:26,MN:27,MS:28,MO:29,MT:30,NE:31,NV:32,NH:33,NJ:34,NM:35,NY:36,"
+        "NC:37,ND:38,OH:39,OK:40,OR:41,PA:42,RI:44,SC:45,SD:46,TN:47,TX:48,"
+        "UT:49,VT:50,VA:51,WA:53,WV:54,WI:55,WY:56"
+    ).split(",")
+)
 NOAA_FLOOD_TYPES = ("Flood", "Flash Flood")
 FLOOD_THEME_PREFIXES = ("NATURAL_DISASTER_FLOOD", "NATURAL_DISASTER_FLASH_FLOOD")
 
@@ -73,6 +83,26 @@ def parse_gkg_article(line: str) -> Iterator[GKGArticle]:
             yield seen_at, state, url, hostname.removeprefix("www."), themes
 
 
+def us_counties(locations: str) -> dict[str, list[str]]:
+    """Convert US V2Locations ADM2 codes (TX161) to five-digit county FIPS (48161)."""
+    counties: dict[str, set[str]] = {}
+    for location in locations.split(";"):
+        fields = location.rsplit("#", 7)
+        if len(fields) != 8 or fields[1] != "US":
+            continue
+        state = fields[2].removeprefix("US")
+        code = fields[3]
+        if (
+            fields[0].split("#", 1)[0] == "3"
+            and fields[2] == f"US{state}"
+            and state in STATE_FIPS
+            and re.fullmatch(rf"{state}[0-9]{{3}}", code)
+            and code[-3:] != "000"
+        ):
+            counties.setdefault(state, set()).add(STATE_FIPS[state] + code[-3:])
+    return {state: sorted(codes) for state, codes in counties.items()}
+
+
 def parse_gkg_line(line: str) -> Iterator[tuple[datetime, str, str, str]]:
     """Yield the original four-field flood records for existing callers."""
     for seen_at, state, url, hostname, themes in parse_gkg_article(line):
@@ -113,9 +143,12 @@ def gkg_lines(content: bytes) -> Iterator[str]:
             yield from source
 
 
-def read_gkg_articles(content: bytes) -> Iterator[GKGArticle]:
+def read_gkg_articles(content: bytes) -> Iterator[tuple]:
     for line in gkg_lines(content):
-        yield from parse_gkg_article(line)
+        fields = line.rstrip("\r\n").split("\t")
+        counties = us_counties(fields[10]) if len(fields) == 27 else {}
+        for article in parse_gkg_article(line):
+            yield (*article, counties.get(article[1], []))
 
 
 def read_gkg_archive(content: bytes) -> Iterator[tuple[datetime, str, str, str]]:

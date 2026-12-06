@@ -13,6 +13,8 @@ from news_and_bias.parsing import (
     parse_noaa_event,
     parse_noaa_flood,
     read_gkg_archive,
+    read_gkg_articles,
+    us_counties,
     us_states,
 )
 
@@ -42,8 +44,20 @@ def test_gkg_archive_yields_one_row_per_state_and_strips_url_fragment():
     assert list(read_gkg_archive(content.getvalue())) == [
         (datetime(2025, 7, 5, 12, tzinfo=UTC), "TX", "https://www.example.com/story", "example.com")
     ]
+    assert list(read_gkg_articles(content.getvalue()))[0][-1] == ["48161"]
     fields[7] = "NATURAL_DISASTER_WILDFIRE"
     assert list(parse_gkg_line("\t".join(fields))) == []
+
+
+def test_county_codes_are_deduplicated_and_state_consistent():
+    al = "3#Place, Alabama#US#USAL#AL003#31#-87#99#20"
+    wrong_state = "3#Place, Texas#US#USTX#AR139#31#-97#98#21"
+    invalid = "3#Place, Texas#US#USTX#TX000#31#-97#97#22"
+    assert us_counties(f"{TX_COUNTY};{TX_COUNTY};{al};{wrong_state};{invalid};{TX};{INDIA}") == {
+        "TX": ["48161"],
+        "AL": ["01003"],
+    }
+    assert us_counties(TX) == {}
 
 
 def test_noaa_times_and_damage():
