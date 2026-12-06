@@ -18,3 +18,13 @@ def date_range_arguments(description: str) -> tuple[date, date]:
 def data_root() -> str:
     load_dotenv()
     return os.getenv("DATA_ROOT", "./data").rstrip("/") or "."
+
+
+def kafka_bootstrap() -> str:
+    load_dotenv()
+    return os.getenv("KAFKA_BOOTSTRAP", "localhost:9092")
+
+
+def kafka_topic_gkg() -> str:
+    load_dotenv()
+    return os.getenv("KAFKA_TOPIC_GKG", "gdelt.gkg")

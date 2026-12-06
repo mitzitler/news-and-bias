@@ -10,7 +10,9 @@ src/news_and_bias/
 ├── parsing.py           shared parsers  ← start here, with tests
 ├── ingest/
 │   ├── __init__.py
-│   └── poller.py        make poll
+│   ├── poller.py        make poll
+│   ├── download.py      md5-checked download into DATA_ROOT/raw/gdelt/
+│   └── publish.py       one Kafka message per GKG row
 ├── stream/
 │   ├── __init__.py
 │   └── handler.py       make stream
@@ -64,7 +66,8 @@ Every ~15 minutes:
 2. Skip files already processed (remember the last timestamp handled).
 3. Download the zip. It may 404 for a few minutes after being listed, so retry later.
 4. Check the md5, then save the raw zip under `DATA_ROOT/raw/gdelt/` **first** (backup + replay).
-5. Publish rows to Kafka (`KAFKA_TOPIC_GKG`). Consider filtering to disaster themes here.
+5. Publish rows to Kafka (`KAFKA_TOPIC_GKG`) with `publish.py`: one JSON message per web-sourced row, keyed by GKG record id, fields in `schemas.GKG_MESSAGE_SCHEMA`. No topic filter, so the stream can count baseline volume too.
+6. Save the file's timestamp to `DATA_ROOT/state/poller_last_seen.txt`, so a restart doesn't republish it. A file that fails partway is retried whole, so the stream should drop duplicate record ids.
 
 ### `stream/handler.py`: speed layer, step 2
 Spark Structured Streaming: Kafka → parse → keep `NATURAL_DISASTER_*` articles with US locations → score with the newest model in `DATA_ROOT/models/` → write events to Parquet and live aggregates to Postgres.
