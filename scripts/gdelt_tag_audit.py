@@ -39,6 +39,47 @@ from urllib.parse import urlsplit
 GDELT = "https://data.gdeltproject.org/gdeltv2"
 PREFIX = "NATURAL_DISASTER_"
 ROOT = Path(__file__).resolve().parents[1]
+
+# Static context written into every report; counts are from GDELT's Nov 2021 themes lookup.
+SOURCES_SECTION = """
+## Where these tags come from
+
+GDELT does not publish how `NATURAL_DISASTER_*` tags are assigned or which words trigger them.
+
+- The [GKG 2.1 codebook](http://data.gdeltproject.org/documentation/GDELT-Global_Knowledge_Graph_Codebook-V2.1.pdf)
+  says only that `V1THEMES` (column 7) is "the list of all Themes found in the document" and that
+  `V2ENHANCEDTHEMES` (column 8) adds "the character offsets of approximately where in the document
+  they were found". It points to the Category List for the full list of themes.
+- The [Category List](http://data.gdeltproject.org/documentation/GDELT-Global_Knowledge_Graph_CategoryList.xlsx)
+  defines only the parent theme, `NATURAL_DISASTER`: "From floods to coldsnaps, wildfires to
+  tornadoes". None of the subtags (`_ICE`, `_BLIZZARD`, ...) are listed.
+- The [themes lookup](https://blog.gdeltproject.org/new-november-2021-gkg-2-0-themes-lookup/)
+  ([file](https://data.gdeltproject.org/api/v2/guides/LOOKUP-GKGTHEMES.TXT)) counts every theme
+  seen in the archive: 187 `NATURAL_DISASTER_*` subtags. It is an inventory, not a keyword list.
+- The UK Office for National Statistics
+  [studied GDELT for disaster reporting](https://www.ons.gov.uk/peoplepopulationandcommunity/birthsdeathsandmarriages/deaths/methodologies/explorationoftheglobaldatabaseofeventslanguageandtonegdeltwithspecificapplicationtodisasterreporting)
+  and found that "the mechanism behind GDELT's theme allocation to articles is not clear, generally
+  it maps words or phrases found in the text to themes", and that "filtering articles based on the
+  theme of 'NATURAL_DISASTER' and identifying specific disasters in GDELT is difficult". It gives
+  no precision figures.
+
+The text after `NATURAL_DISASTER_` appears to be the literal word or phrase matched (`_FLOODED`,
+`_RICHTER_SCALE`, `_OVERFLOWED_ITS_BANKS`), whatever its meaning. This is inferred from the tag
+names and this audit, not documented. It explains the false matches, and it is archive-wide, not
+a quirk of this sample:
+
+| tag | articles in the whole archive (themes lookup) |
+|---|---|
+| ICE | 11.0M (the most common subtag) |
+| EARTHQUAKE | 7.1M |
+| FLOOD | 6.5M |
+| DROWNING | 1.5M |
+| CHILL | 1.1M |
+| FAMINE | 0.85M |
+| BLIZZARD | 0.71M |
+
+That is why tags have to be judged empirically, as below.
+"""
 DEFAULT_HAZARDS = ROOT / "src" / "news_and_bias" / "hazards.py"
 
 # Words that, in a URL slug, suggest the article is really about a natural hazard.
@@ -245,6 +286,7 @@ def main() -> None:
         )
         if args.note:
             f.write(f"- {args.note}\n")
+        f.write(SOURCES_SECTION)
         for v in sorted(order, key=order.get):
             group = [r for r in results if r["verdict"] == v]
             if not group:
