@@ -8,6 +8,7 @@ from uuid import uuid4
 import psycopg
 import pytest
 from psycopg import sql
+from psycopg.conninfo import make_conninfo
 from pyspark.sql import Row, SparkSession
 from pyspark.sql import types as T
 
@@ -163,6 +164,11 @@ def test_schema_is_idempotent(pg_connection) -> None:
             {"event_start_date": date(2030, 1, 1), "coverage_lag_days": 14},
             {"coverage_lag_days": 13},
         ),
+        (
+            upsert_coverage_scores,
+            {"source": "live", "predicted_article_count": Decimal("1.0")},
+            {"model_version": "   "},
+        ),
     ],
 )
 def test_invalid_historical_rows_roll_back(pg_connection, writer, base_extra, bad_changes) -> None:
@@ -178,6 +184,7 @@ def test_invalid_historical_rows_roll_back(pg_connection, writer, base_extra, ba
         writer(pg_connection, [row])
     assert read_historical_daily(pg_connection, day, day) == []
     assert read_historical_followup(pg_connection, day, day) == []
+    assert read_coverage_scores(pg_connection, day, day) == []
 
 
 def test_atomic_daily_and_followup_rollback_on_error(pg_connection) -> None:
@@ -236,6 +243,16 @@ def test_strict_contract_rejects_aliases_unknown_and_missing_keys() -> None:
         read_historical_daily(None, date(2030, 1, 16), day)
     with pytest.raises(ValueError, match="limit must be positive"):
         read_live_coverage(None, day, day, limit=0)
+    with pytest.raises(ValueError, match="noaa_event_types must be a sequence of strings"):
+        _prepare_row(
+            "historical_daily",
+            {
+                "state": "TX",
+                "coverage_date": day,
+                "disaster_type": "flood",
+                "noaa_event_types": [None],
+            },
+        )
 
 
 def test_present_none_values_coalesce_to_defaults_without_null_violation(pg_connection) -> None:
@@ -394,7 +411,9 @@ def test_parquet_reload_replaces_stale_rows_atomically(tmp_path, monkeypatch) ->
         pytest.skip("Set POSTGRES_TEST_DSN")
     monkeypatch.setenv("PYSPARK_PYTHON", sys.executable)
     monkeypatch.setenv("PYSPARK_DRIVER_PYTHON", sys.executable)
+    monkeypatch.setenv("SPARK_LOCAL_IP", "127.0.0.1")
     schema_name = f"test_{uuid4().hex}"
+    schema_dsn = make_conninfo(dsn, options=f"-c search_path={schema_name}")
     with connect_postgres(dsn) as conn:
         with conn.cursor() as cur:
             cur.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema_name)))
@@ -676,8 +695,41 @@ def test_parquet_reload_replaces_stale_rows_atomically(tmp_path, monkeypatch) ->
         ] == [
             (day1, "flood", 5),
         ]
-        # Verify load_historical_parquet CLI helper works directly against public schema too.
-        assert callable(load_historical_parquet)
+        # Verify load_historical_parquet loads both directories directly and clears empty followup.
+        write_fixture(
+            [
+                (
+                    "TX",
+                    None,
+                    None,
+                    day1,
+                    "flood",
+                    True,
+                    2,
+                    ["Flash Flood"],
+                    500,
+                    0,
+                    1,
+                    0,
+                    6,
+                    6,
+                    2,
+                    20,
+                    20,
+                    None,
+                    96,
+                    True,
+                ),
+            ],
+            [],
+        )
+        assert load_historical_parquet(spark, daily_dir, followup_dir, dsn=schema_dsn) == (1, 0)
+        with connect_postgres(schema_dsn) as conn:
+            assert [
+                (r["coverage_date"], r["observed_article_count"])
+                for r in read_historical_daily(conn, day1, outside_day)
+            ] == [(outside_day, None), (day1, 6)]
+            assert read_historical_followup(conn, day1, outside_day) == []
     finally:
         spark.stop()
         with connect_postgres(dsn) as conn:

@@ -41,7 +41,7 @@ load-historical:  ## Serving layer: load joined Parquet (ARGS="--input path")
 test:  ## Run tests
 	uv run pytest || [ $$? -eq 5 ]
 
-test-serving:  ## Test with an isolated Compose Postgres; requires .venv and Docker
+test-serving:  ## Test with an isolated Compose Postgres; requires uv (or .venv) and Docker
 	$(PYTHON) scripts/check_postgres.py $(ARGS)
 
 lint:  ## Check style

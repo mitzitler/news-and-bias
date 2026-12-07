@@ -118,7 +118,7 @@ CREATE TABLE IF NOT EXISTS coverage_scores (
     coverage_date DATE NOT NULL,
     disaster_type TEXT NOT NULL CHECK (btrim(disaster_type) <> ''),
     source TEXT NOT NULL CHECK (source IN ('historical', 'live')),
-    model_version TEXT NOT NULL,
+    model_version TEXT NOT NULL CHECK (btrim(model_version) <> ''),
     predicted_article_count NUMERIC(18, 4) NOT NULL CHECK (predicted_article_count >= 0),
     observed_article_count BIGINT CHECK (observed_article_count >= 0),
     baseline_article_count BIGINT CHECK (baseline_article_count >= 0),

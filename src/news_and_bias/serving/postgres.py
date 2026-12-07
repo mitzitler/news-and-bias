@@ -189,7 +189,11 @@ def _prepare_row(table_name: str, row: Mapping[str, Any] | Any) -> tuple[Any, ..
 
     if "noaa_event_types" in values:
         event_types = values["noaa_event_types"]
-        if isinstance(event_types, str) or not isinstance(event_types, Sequence):
+        if (
+            isinstance(event_types, str | bytes)
+            or not isinstance(event_types, Sequence)
+            or any(not isinstance(item, str) for item in event_types)
+        ):
             raise ValueError("noaa_event_types must be a sequence of strings")
         values["noaa_event_types"] = list(event_types)
 
@@ -538,12 +542,15 @@ def load_historical_parquet(
     batch_size: int = 1000,
 ) -> tuple[int, int]:
     """Stream daily and follow-up Parquet outputs into Postgres in one transaction."""
+    if batch_size < 1:
+        raise ValueError("batch_size must be positive")
     daily_df = spark.read.parquet(daily_path)
     followup_df = spark.read.parquet(followup_path)
     daily_range = _date_bounds(daily_df)
-    followup_range = _date_bounds(followup_df)
+    raw_followup_range = _date_bounds(followup_df)
+    followup_range = raw_followup_range or daily_range
     daily_iter = daily_df.toLocalIterator() if daily_range else ()
-    followup_iter = followup_df.toLocalIterator() if followup_range else ()
+    followup_iter = followup_df.toLocalIterator() if raw_followup_range else ()
     with connect_postgres(dsn) as connection:
         return replace_historical_coverage(
             connection,
