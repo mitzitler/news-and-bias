@@ -183,6 +183,8 @@ def main() -> None:
     )
     p.add_argument("--workers", type=int, default=8)
     args = p.parse_args()
+    if args.files < 1:
+        p.error("--files must be at least 1")
 
     gkg_hazards = load_mapper(args.hazards)
     mapped = {}  # tag -> hazard string, memoized
@@ -270,6 +272,12 @@ def main() -> None:
                 "on_topic_examples": " ".join(examples[tag]["on"]),
                 "off_topic_examples": " ".join(examples[tag]["off"]),
             }
+        )
+
+    # Bail out before opening the reports, so a failed run never truncates the last good ones.
+    if not results:
+        raise SystemExit(
+            f"no disaster-tagged articles in {len(paths)}/{len(urls)} files; reports left unchanged"
         )
 
     out = Path(args.out)
