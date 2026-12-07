@@ -14,8 +14,8 @@ down:  ## Stop Kafka + Postgres
 poll:  ## Speed layer: run the GDELT poller
 	uv run python -m news_and_bias.ingest.poller
 
-stream:  ## Speed layer: run the Spark streaming job
-	uv run python -m news_and_bias.stream.handler
+stream:  ## Speed layer: run the Spark streaming job locally (use spark-submit on clusters)
+	SPARK_MASTER=$${SPARK_MASTER:-local[*]} uv run python -m news_and_bias.stream.handler $(ARGS)
 
 backfill:  ## Batch layer: pull historical GDELT + NOAA into raw storage
 	uv run python -m news_and_bias.batch.backfill $(ARGS)
