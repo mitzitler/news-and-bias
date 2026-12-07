@@ -26,6 +26,10 @@ clean-data:  ## Batch layer: raw -> cleaned Parquet
 join:  ## Batch layer: GDELT x NOAA join + historical aggregates
 	uv run python -m news_and_bias.batch.join $(ARGS)
 
+.PHONY: load-batch
+load-batch:  ## Load a complete batch range into the Bundle 1 serving tables
+	uv run python -m news_and_bias.batch.load $(ARGS)
+
 train:  ## Batch layer: train and save the model
 	uv run python -m news_and_bias.batch.train
 

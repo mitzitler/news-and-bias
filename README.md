@@ -41,28 +41,104 @@ make test
 
 Run `make help` to see every command.
 
-## Historical flood sample
+## Historical disaster coverage sample
 
-With Python and Spark set up, run these commands from the repository root. The example downloads
-two UTC days of public GDELT archives plus NOAA's corresponding annual Storm Events Details file.
+With Python and Spark set up, run these commands from the repository root. This selects July 5
+for NOAA event starts and downloads GDELT archives from July 5 through July 19, plus NOAA's annual
+Storm Events Details file. The 15 days of zipped GDELT input were about 7 GiB in the example run.
 
 ```bash
-make backfill ARGS="--start 2025-07-05 --end 2025-07-06"
+make backfill ARGS="--start 2025-07-05 --end 2025-07-05"
 make clean-data
-make join ARGS="--start 2025-07-05 --end 2025-07-06"
+make join ARGS="--start 2025-07-05 --end 2025-07-05"
 ```
 
-The date bounds are inclusive. `DATA_ROOT` defaults to `./data`. Clean Parquet tables under
-`clean/gdelt/` and `clean/noaa/` keep article URLs and NOAA event IDs for drill-down. The joined
-table is under `curated/flood_coverage/2025-07-05_2025-07-06/` relative to `DATA_ROOT`.
+`DATA_ROOT` defaults to `./data`. The clean tables keep original GDELT disaster tags and NOAA event
+types for the 50 states and D.C. `clean/gdelt_baseline` counts distinct article URLs per state and
+UTC day from all GDELT web articles with a U.S. state mention. `clean/noaa_quality` records rejected
+events and flags malformed damage amounts, which stay null in accepted events.
 
-- The join uses U.S. state and UTC day. It assigns NOAA Flood and Flash Flood records to their
-  start day and GDELT articles to their GKG timestamp day. It retains every NOAA state-day.
-- GDELT flood tags and state mentions produce candidate coverage. A tag and state can be mentioned
-  in different parts of an article. An article can contribute once per mentioned state and day.
-- `article_count` is the distinct URL count for days with all 96 GDELT files. `observed_article_count`
-  is a partial count when only some files are available. Missing days remain null. A complete day
-  with zero matches means this search found no articles in the monitored feed.
+`clean/noaa_events` retains `state_fips` (two digits), `cz_fips` (three digits), `cz_name`,
+and `cz_type` (C = county/parish, Z = forecast zone, M = marine). `county_fips` is the five-digit
+state-plus-county identifier only for C records with valid codes; it stays null for zones and
+marine areas. Missing or malformed geography is flagged in `quality_issues` without dropping
+an otherwise valid event. The original CSV archives are retained unchanged.
+
+GDELT clean disaster rows also retain `county_fips_codes`, a deduplicated list per article-state.
+Only US city/landmark ADM2 codes agreeing with the reported state are converted (e.g. `AL003`
+becomes `01003`). State-only mentions and invalid/mismatched county codes have no county match;
+their articles still contribute to the state totals. City names are not used as county names.
+`clean/gdelt_county_baseline` counts all distinct URLs mentioning each county per UTC day.
+Rerun `make clean-data` when upgrading old clean files to this schema.
+
+The join writes two Parquet tables under `curated/disaster_coverage/2025-07-05_2025-07-05/`.
+
+- `daily` has a row per state, optional county, UTC date, and `disaster_type` when either a NOAA event begins or GDELT
+  records disaster coverage. `within_noaa_window` indicates whether a NOAA event of the same
+  hazard began in the same geography on that date or in the previous 14 days.
+- `followup` has 15 points per state, optional county, NOAA onset date, and disaster type.
+  `coverage_lag_days` runs from 0 to 14.
+  The same article can appear in overlapping onset groups, so counts across those groups cannot
+  be added to measure unique coverage. NOAA impact totals describe the onset group and repeat
+  across its lag rows.
+- Compute coverage share as `article_count / baseline_article_count` when the baseline is positive;
+  otherwise it is null. It is not a stored column in the serving contract. A URL can count in
+  multiple hazards. Geography and hazard matches indicate candidate coverage, not a verified
+  article-to-event link.
+  The crosswalk in `hazards.py` groups tag variants and keeps unmatched NOAA and GDELT categories
+  separate. Original labels remain in the clean tables.
+- `article_count` and `baseline_article_count` require all 96 GDELT archive slots. A partial day's
+  counts are available as `observed_article_count` and `observed_baseline_article_count`.
+  Missing days remain null. `high_confidence_article_count` stays null for Bundle 8 to populate.
+
+### County matching and state fallback
+
+Both tables contain **two separate geographic views**. A non-null `county_fips` means an exact
+county-code join, using only NOAA C records and articles mentioning that county. Null `county_fips`
+means the all-article/all-event state aggregate, the fallback for missing county information and
+NOAA forecast zones/marine records within the supported states. County names come from NOAA when
+available; the numeric code remains the key. County rows without a NOAA match are retained too.
+
+Never add county rows to state totals: they overlap. Choose one geographic view. A state-only
+article is not copied into every county, and a zero county count means no matching county-tagged
+articles in the observed files, not proof that a disaster was unreported. Automated geocoding and
+disaster tags can be wrong; the original tags are retained for the separate confidence-scoring work.
+
+### Postgres handoff (requires Bundle 1 / PR #5)
+
+After the serving schema and connection helpers are available, initialize a local database and load
+the **complete** selected date range, not a filtered subset:
+
+```bash
+make postgres-init
+make load-batch ARGS="--input data/curated/disaster_coverage/2025-07-05_2025-07-05 --start 2025-07-05 --end 2025-07-05"
+```
+
+The Parquet files use the exact stored column names from Bundle 1, including lowercase
+`disaster_type`, `coverage_lag_days`, `within_noaa_window`, and `noaa_event_types`.
+`load-batch` uses the shared connection helper and column contract, streams Spark partitions to
+Postgres COPY, and replaces both tables in one transaction. Daily rows are replaced by coverage
+date; follow-ups by **event-start date**, preserving other onsets whose follow-up windows overlap.
+Explicit date bounds also remove stale rows when the new result is empty. A failed second table
+rolls back both writes. This loader only replaces historical tables, never live counts or scores.
+
+Run `POSTGRES_TEST_DSN=<isolated-test-dsn> uv run pytest tests/test_batch_load.py -q` with Bundle 1
+present to check county round-trips, replay, rollback, empty reloads, and overlapping cohorts.
+
+### Verified sample (December 6)
+
+Reprocessed the 1,440 July 5-19, 2025 GKG archives and the NOAA 2025 details archive, then joined
+July 5 onsets with days 0-14 of follow-up. The output contains 2,413 daily rows (604 state,
+1,809 county) and 885 follow-up rows (315 state, 570 county). All 59 onset/geography/hazard
+groups have 15 follow-up days. These are different views and repeated cohorts, not additive
+counts of unique news articles or disasters.
+
+Tested together with Bundle 1 commit `734ad7c` in an isolated worktree and local PostgreSQL 16:
+39 tests passed. This branch alone passes 15 tests and skips the database integration module
+until Bundle 1 is present. Both real-data loads produced exactly 2,413 daily and 885 follow-up
+database rows, with no duplicates after replay. The existing Texas flood state counts remained
+3,882 disaster articles out of 6,027 total URLs on July 5. This verifies the 15-day sample, not
+a full-year scale run; tag-confidence scoring and the scale study are separate bundles.
 
 Field references are the [GDELT GKG codebook](https://data.gdeltproject.org/documentation/GDELT-Global_Knowledge_Graph_Codebook-V2.pdf)
 and [NOAA bulk CSV guide](https://www.ncei.noaa.gov/pub/data/swdi/stormevents/csvfiles/Storm-Data-Bulk-csv-Format.pdf).
@@ -105,6 +181,6 @@ against Postgres 16; without `POSTGRES_TEST_DSN`, only the database tests are sk
 ## Conventions
 
 - Never commit data or credentials. `data/` and `.env` are git-ignored.
-- Work on a branch and open a pull request into `main`. CI runs ruff and pytest.
+- Work on a branch and open a pull request into `dev`. CI runs ruff and pytest.
 - Run `make fmt` before committing.
 - Notebook outputs are stripped on commit (`uv run nbstripout --install` once per clone).
