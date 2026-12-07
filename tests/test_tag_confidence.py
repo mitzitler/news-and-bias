@@ -25,7 +25,7 @@ def test_scores_come_from_the_audit():
 
 def test_high_confidence_needs_a_confident_tag_for_that_hazard():
     assert high_confidence_hazards(tags("FLOODS", "TORNADO")) == ["flood", "tornado"]
-    # FLOODED (0.56) is too noisy on its own
+    # FLOODED (0.55) is too noisy on its own
     assert high_confidence_hazards(tags("FLOODED")) == []
     assert high_confidence_hazards(tags("FLOODED", "FLOODS")) == ["flood"]
     # ICE is mostly immigration news; SEVERE_WEATHER is reliable but unmapped
