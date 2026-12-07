@@ -1,7 +1,7 @@
 """Run with POSTGRES_TEST_DSN against an isolated Postgres instance."""
 
 import os
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from uuid import uuid4
 
@@ -423,6 +423,7 @@ def test_parquet_reload_replaces_stale_rows_atomically(tmp_path, monkeypatch) ->
     day1 = date(2030, 2, 1)
     day2 = date(2030, 2, 2)
     outside_day = date(2030, 2, 3)
+    earlier_onset = day1 - timedelta(days=1)
 
     daily_schema = T.StructType(
         [
@@ -485,7 +486,7 @@ def test_parquet_reload_replaces_stale_rows_atomically(tmp_path, monkeypatch) ->
         .getOrCreate()
     )
     try:
-        # Keep an unrelated outside_day row that must survive the reload of [day1, day2].
+        # Keep an outside_day daily row AND an earlier-onset followup cohort overlapping day1.
         with connect_postgres(dsn) as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -493,6 +494,19 @@ def test_parquet_reload_replaces_stale_rows_atomically(tmp_path, monkeypatch) ->
                 )
             replace_historical_daily(
                 conn, [{"state": "CA", "coverage_date": outside_day, "disaster_type": "wildfire"}]
+            )
+            replace_historical_followup(
+                conn,
+                [
+                    {
+                        "state": "CA",
+                        "coverage_date": day1,
+                        "disaster_type": "wildfire",
+                        "event_start_date": earlier_onset,
+                        "coverage_lag_days": 1,
+                        "observed_article_count": 7,
+                    }
+                ],
             )
 
         daily_dir = str(tmp_path / "daily")
@@ -689,13 +703,20 @@ def test_parquet_reload_replaces_stale_rows_atomically(tmp_path, monkeypatch) ->
             (outside_day, "wildfire", None),
             (day1, "flood", 5),
         ]
+        # Earlier onset (event_start_date=2030-01-31) must survive reloads of [day1, day2].
         assert [
-            (r["coverage_date"], r["disaster_type"], r["observed_article_count"])
+            (
+                r["coverage_date"],
+                r["event_start_date"],
+                r["disaster_type"],
+                r["observed_article_count"],
+            )
             for r in followup_after
         ] == [
-            (day1, "flood", 5),
+            (day1, earlier_onset, "wildfire", 7),
+            (day1, day1, "flood", 5),
         ]
-        # Verify load_historical_parquet loads both directories directly and clears empty followup.
+        # Explicit range clears stale followup rows while preserving earlier onset cohorts.
         write_fixture(
             [
                 (
@@ -723,13 +744,61 @@ def test_parquet_reload_replaces_stale_rows_atomically(tmp_path, monkeypatch) ->
             ],
             [],
         )
-        assert load_historical_parquet(spark, daily_dir, followup_dir, dsn=schema_dsn) == (1, 0)
+        assert load_historical_parquet(
+            spark, daily_dir, followup_dir, dsn=schema_dsn, start_date=day1, end_date=day2
+        ) == (1, 0)
         with connect_postgres(schema_dsn) as conn:
             assert [
                 (r["coverage_date"], r["observed_article_count"])
                 for r in read_historical_daily(conn, day1, outside_day)
             ] == [(outside_day, None), (day1, 6)]
-            assert read_historical_followup(conn, day1, outside_day) == []
+            assert [
+                (r["event_start_date"], r["observed_article_count"])
+                for r in read_historical_followup(conn, day1, outside_day)
+            ] == [(earlier_onset, 7)]
+
+        # Reject out-of-range followup event_start_date and roll back the entire reload.
+        write_fixture(
+            [],
+            [
+                (
+                    "TX",
+                    None,
+                    None,
+                    day1,
+                    "flood",
+                    earlier_onset,
+                    1,
+                    2,
+                    ["Flash Flood"],
+                    500,
+                    0,
+                    1,
+                    0,
+                    6,
+                    6,
+                    2,
+                    20,
+                    20,
+                    None,
+                    96,
+                    True,
+                ),
+            ],
+        )
+        with pytest.raises(ValueError, match="Row event_start_date"):
+            load_historical_parquet(
+                spark, daily_dir, followup_dir, dsn=schema_dsn, start_date=day1, end_date=day2
+            )
+        with connect_postgres(schema_dsn) as conn:
+            assert [
+                (r["coverage_date"], r["observed_article_count"])
+                for r in read_historical_daily(conn, day1, outside_day)
+            ] == [(outside_day, None), (day1, 6)]
+            assert [
+                (r["event_start_date"], r["observed_article_count"])
+                for r in read_historical_followup(conn, day1, outside_day)
+            ] == [(earlier_onset, 7)]
     finally:
         spark.stop()
         with connect_postgres(dsn) as conn:

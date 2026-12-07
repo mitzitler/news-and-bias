@@ -59,10 +59,10 @@ All four uniqueness constraints include `county_fips` with `NULLS NOT DISTINCT`,
 
 ```bash
 make postgres-init
-make load-historical ARGS="--input data/curated/disaster_coverage/2025-07-05_2025-07-06 --batch-size 1000"
+make load-historical ARGS="--input data/curated/disaster_coverage/2025-07-05_2025-07-06 --start 2025-07-05 --end 2025-07-06 --batch-size 1000"
 ```
 
-`load-historical` streams both `<input>/daily` and `<input>/followup` via `toLocalIterator()` inside **one single transaction**. For each table, `replace_historical_daily` / `replace_historical_followup` deletes existing rows within the input's `coverage_date` range before inserting the replacement rows, so dropped tags or regrouped hazards never leave stale historical rows behind. If either table fails, the whole transaction rolls back.
+`load-historical` streams both `<input>/daily` and `<input>/followup` via `toLocalIterator()` inside **one single transaction** (with `--start`/`--end` optional, defaulting to inferred bounds). For `historical_daily`, `replace_historical_daily` deletes existing rows within the `coverage_date` range before inserting replacements; for `historical_followup`, `replace_historical_followup` deletes by `event_start_date` instead of `coverage_date` so follow-up windows from earlier event cohorts remain intact. If either table fails, the whole transaction rolls back.
 
 ## Dashboard and stream calls
 

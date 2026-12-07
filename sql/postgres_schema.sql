@@ -84,6 +84,9 @@ CREATE TABLE IF NOT EXISTS historical_followup (
 CREATE INDEX IF NOT EXISTS historical_followup_by_date
     ON historical_followup (coverage_date DESC, state, disaster_type);
 
+CREATE INDEX IF NOT EXISTS historical_followup_by_event_start
+    ON historical_followup (event_start_date DESC, state, disaster_type);
+
 CREATE TABLE IF NOT EXISTS live_coverage (
     state TEXT NOT NULL CHECK (state ~ '^[A-Z]{2}$'),
     county_fips TEXT CHECK (county_fips ~ '^[0-9]{5}$'),

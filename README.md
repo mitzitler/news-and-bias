@@ -77,7 +77,7 @@ make postgres-init
 make load-historical ARGS="--input data/curated/disaster_coverage/2025-07-05_2025-07-06"
 ```
 
-Set `POSTGRES_URL` in `.env` for another database. Loading replaces the input's `coverage_date` range in one transaction across `historical_daily` and `historical_followup`. The writer preserves missing counts as null and streams rows in batches. Batch, streaming, and dashboard callers share the snake_case functions documented in [the serving contract](docs/postgres_contract.md). All four tables support optional five-digit county FIPS codes. Reads default to state rows and do not silently truncate; a county filter selects county rows.
+Set `POSTGRES_URL` in `.env` for another database. Loading replaces `historical_daily` by `coverage_date` and `historical_followup` by `event_start_date` in one transaction (preserving overlapping earlier event cohorts; pass `--start`/`--end` for explicit range replacement including empty datasets). The writer preserves missing counts as null and streams rows in batches. Batch, streaming, and dashboard callers share the snake_case functions documented in [the serving contract](docs/postgres_contract.md). All four tables support optional five-digit county FIPS codes. Reads default to state rows and do not silently truncate; a county filter selects county rows.
 
 To run database integration tests, use an isolated test database:
 

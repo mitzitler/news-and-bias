@@ -251,14 +251,16 @@ def _replace_historical_table(
         raise ValueError("start_date and end_date must be provided together")
 
     columns = TABLE_SPECS[table_name][0]
-    date_index = columns.index("coverage_date")
+    range_column = "event_start_date" if table_name == "historical_followup" else "coverage_date"
+    date_index = columns.index(range_column)
     insert_sql = sql.SQL("INSERT INTO {} ({}) VALUES ({})").format(
         sql.Identifier(table_name),
         sql.SQL(", ").join(map(sql.Identifier, columns)),
         sql.SQL(", ").join(sql.Placeholder() for _ in columns),
     )
-    delete_sql = sql.SQL("DELETE FROM {} WHERE coverage_date BETWEEN %s AND %s").format(
-        sql.Identifier(table_name)
+    delete_sql = sql.SQL("DELETE FROM {} WHERE {} BETWEEN %s AND %s").format(
+        sql.Identifier(table_name),
+        sql.Identifier(range_column),
     )
 
     if start_date is not None and end_date is not None:
@@ -275,7 +277,7 @@ def _replace_historical_table(
                     row_date = prepared[date_index]
                     if not (start_date <= row_date <= end_date):
                         raise ValueError(
-                            f"Row coverage_date {row_date} outside [{start_date}, {end_date}]"
+                            f"Row {range_column} {row_date} outside [{start_date}, {end_date}]"
                         )
                     prepared_batch.append(prepared)
                 cursor.executemany(insert_sql, prepared_batch)
@@ -339,9 +341,11 @@ def replace_historical_coverage(
     daily_range: tuple[date, date] | None = None,
     followup_range: tuple[date, date] | None = None,
 ) -> tuple[int, int]:
-    """Atomically replace daily and follow-up coverage on the caller's connection."""
+    """Atomically replace daily (by coverage_date) and follow-up (by event_start_date)."""
     daily_start, daily_end = daily_range or (None, None)
     followup_start, followup_end = followup_range or (None, None)
+    with connection.cursor() as cursor:
+        cursor.execute("LOCK TABLE historical_daily, historical_followup IN EXCLUSIVE MODE")
     daily_written = replace_historical_daily(
         connection,
         daily_rows,
@@ -524,10 +528,10 @@ def read_coverage_scores(
     )
 
 
-def _date_bounds(df) -> tuple[date, date] | None:
+def _date_bounds(df, column: str = "coverage_date") -> tuple[date, date] | None:
     from pyspark.sql import functions as F
 
-    bounds = df.agg(F.min("coverage_date"), F.max("coverage_date")).first()
+    bounds = df.agg(F.min(column), F.max(column)).first()
     if bounds is None or bounds[0] is None or bounds[1] is None:
         return None
     return bounds[0], bounds[1]
@@ -540,17 +544,39 @@ def load_historical_parquet(
     *,
     dsn: str | None = None,
     batch_size: int = 1000,
+    start_date: date | None = None,
+    end_date: date | None = None,
 ) -> tuple[int, int]:
     """Stream daily and follow-up Parquet outputs into Postgres in one transaction."""
     if batch_size < 1:
         raise ValueError("batch_size must be positive")
+    if (start_date is None) != (end_date is None):
+        raise ValueError("start_date and end_date must be provided together")
+    if start_date is not None and start_date > end_date:
+        raise ValueError("start_date must be on or before end_date")
+
     daily_df = spark.read.parquet(daily_path)
     followup_df = spark.read.parquet(followup_path)
-    daily_range = _date_bounds(daily_df)
-    raw_followup_range = _date_bounds(followup_df)
-    followup_range = raw_followup_range or daily_range
-    daily_iter = daily_df.toLocalIterator() if daily_range else ()
-    followup_iter = followup_df.toLocalIterator() if raw_followup_range else ()
+    unknown_daily = sorted(set(daily_df.columns) - set(HISTORICAL_DAILY_COLUMNS))
+    unknown_followup = sorted(set(followup_df.columns) - set(HISTORICAL_FOLLOWUP_COLUMNS))
+    if unknown_daily:
+        raise ValueError(f"Unknown historical_daily columns: {', '.join(unknown_daily)}")
+    if unknown_followup:
+        raise ValueError(f"Unknown historical_followup columns: {', '.join(unknown_followup)}")
+
+    if start_date is not None and end_date is not None:
+        explicit_range = (start_date, end_date)
+        daily_range = explicit_range
+        followup_range = explicit_range
+        daily_iter = daily_df.toLocalIterator()
+        followup_iter = followup_df.toLocalIterator()
+    else:
+        daily_range = _date_bounds(daily_df, "coverage_date")
+        raw_followup_range = _date_bounds(followup_df, "event_start_date")
+        followup_range = raw_followup_range or daily_range
+        daily_iter = daily_df.toLocalIterator() if daily_range else ()
+        followup_iter = followup_df.toLocalIterator() if raw_followup_range else ()
+
     with connect_postgres(dsn) as connection:
         return replace_historical_coverage(
             connection,
@@ -584,6 +610,8 @@ def main() -> None:
     load_parser.add_argument(
         "--followup", dest="followup_path", help="Path to followup Parquet directory"
     )
+    load_parser.add_argument("--start", dest="start_date", type=date.fromisoformat)
+    load_parser.add_argument("--end", dest="end_date", type=date.fromisoformat)
     load_parser.add_argument("--batch-size", dest="batch_size", type=int, default=1000)
     args = parser.parse_args()
 
@@ -595,6 +623,10 @@ def main() -> None:
 
     if args.batch_size < 1:
         parser.error("--batch-size must be positive")
+    if (args.start_date is None) != (args.end_date is None):
+        parser.error("Provide both --start and --end, or omit both")
+    if args.start_date is not None and args.start_date > args.end_date:
+        parser.error("--start must be on or before --end")
 
     daily_path = args.daily_path or (
         f"{args.input_path.rstrip('/')}/daily" if args.input_path else None
@@ -618,7 +650,12 @@ def main() -> None:
     )
     try:
         daily_written, followup_written = load_historical_parquet(
-            spark, daily_path, followup_path, batch_size=args.batch_size
+            spark,
+            daily_path,
+            followup_path,
+            batch_size=args.batch_size,
+            start_date=args.start_date,
+            end_date=args.end_date,
         )
         print(
             f"Replaced {daily_written} historical daily rows and "
