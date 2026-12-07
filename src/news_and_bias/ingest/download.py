@@ -3,8 +3,9 @@ from pathlib import Path
 
 import requests  # type: ignore
 
-# hardcoded for this MVP, later will use config file
-RAW_DIR = Path("data/raw/gdelt")
+from news_and_bias.config import data_root
+
+RAW_DIR = Path(data_root()) / "raw/gdelt"
 
 
 def raw_path(file_info, destination=RAW_DIR):

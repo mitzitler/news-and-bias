@@ -8,9 +8,13 @@ from news_and_bias.parsing import (
     damage_dollars,
     flood_themes,
     noaa_utc,
+    parse_gkg_article,
     parse_gkg_line,
+    parse_noaa_event,
     parse_noaa_flood,
     read_gkg_archive,
+    read_gkg_articles,
+    us_counties,
     us_states,
 )
 
@@ -40,8 +44,20 @@ def test_gkg_archive_yields_one_row_per_state_and_strips_url_fragment():
     assert list(read_gkg_archive(content.getvalue())) == [
         (datetime(2025, 7, 5, 12, tzinfo=UTC), "TX", "https://www.example.com/story", "example.com")
     ]
+    assert list(read_gkg_articles(content.getvalue()))[0][-1] == ["48161"]
     fields[7] = "NATURAL_DISASTER_WILDFIRE"
     assert list(parse_gkg_line("\t".join(fields))) == []
+
+
+def test_county_codes_are_deduplicated_and_state_consistent():
+    al = "3#Place, Alabama#US#USAL#AL003#31#-87#99#20"
+    wrong_state = "3#Place, Texas#US#USTX#AR139#31#-97#98#21"
+    invalid = "3#Place, Texas#US#USTX#TX000#31#-97#97#22"
+    assert us_counties(f"{TX_COUNTY};{TX_COUNTY};{al};{wrong_state};{invalid};{TX};{INDIA}") == {
+        "TX": ["48161"],
+        "AL": ["01003"],
+    }
+    assert us_counties(TX) == {}
 
 
 def test_noaa_times_and_damage():
@@ -60,6 +76,9 @@ def test_noaa_flood_cleanup_keeps_recorded_impacts():
         "EVENT_ID": "19",
         "STATE": "TEXAS",
         "CZ_TYPE": "C",
+        "STATE_FIPS": "48",
+        "CZ_FIPS": "1",
+        "CZ_NAME": "ANDERSON",
         "EVENT_TYPE": "Flash Flood",
         "BEGIN_DATE_TIME": "05-JUL-25 22:40:00",
         "CZ_TIMEZONE": "CST-6",
@@ -81,3 +100,29 @@ def test_noaa_flood_cleanup_keeps_recorded_impacts():
         4,
     )
     assert parse_noaa_flood({**row, "CZ_TYPE": "M"}) is None
+
+    tornado = parse_noaa_event({**row, "EVENT_TYPE": "Tornado", "DAMAGE_PROPERTY": "unknown"})
+    assert tornado[3:6] == ("Tornado", None, None)
+    assert tornado[-1] == ["Invalid DAMAGE_PROPERTY"]
+    assert tornado[8:13] == ("48", "C", "001", "ANDERSON", "48001")
+    for cz_type in ("Z", "M"):
+        zone = parse_noaa_event({**row, "CZ_TYPE": cz_type})
+        assert zone[8:13] == ("48", cz_type, "001", "ANDERSON", None)
+    missing_code = parse_noaa_event({**row, "CZ_FIPS": ""})
+    assert missing_code[0] == 19
+    assert missing_code[12] is None
+    assert missing_code[-1] == ["Missing or invalid CZ_FIPS"]
+
+
+def test_gkg_parser_keeps_non_disaster_rows_and_original_theme_variants():
+    fields = [""] * 27
+    fields[1:5] = ["20250705120000", "1", "example.com", "https://example.com/story"]
+    fields[10] = TX
+    [article] = parse_gkg_article("\t".join(fields))
+    assert article[-1] == []
+
+    fields[7] = "NATURAL_DISASTER_WILDFIRES;Government"
+    fields[8] = "NATURAL_DISASTER_TORNADO,30;NATURAL_DISASTER_WILDFIRES,55"
+    [article] = parse_gkg_article("\t".join(fields))
+    assert article[-1] == ["NATURAL_DISASTER_TORNADO", "NATURAL_DISASTER_WILDFIRES"]
+    assert list(parse_gkg_line("\t".join(fields))) == []
