@@ -82,16 +82,28 @@ That is why tags have to be judged empirically, as below.
 """
 DEFAULT_HAZARDS = ROOT / "src" / "news_and_bias" / "hazards.py"
 
-# Words that, in a URL slug, suggest the article is really about a natural hazard.
+# Words that, in a URL slug, suggest the article is really about a natural hazard. Matched
+# against whole words only (and adjacent pairs, so "heat-wave" = "heatwave"): a bare substring
+# search counts "ukraine" as rain, "policy" as icy and "insurgents" as surge.
 DISASTER_WORDS = re.compile(
-    r"flood|storm|snow|blizzard|hurricane|typhoon|cyclone|tornado|twister|quake|tremor|"
-    r"tsunami|volcan|erupt|lava|wildfire|bushfire|brush-?fire|forest-?fire|fire-?weather|"
-    r"heat-?wave|heatwave|extreme-?heat|cold-?snap|freez|frigid|wind-?chill|arctic-?blast|"
-    r"ice-?storm|icy|sleet|frost|avalanche|landslide|mudslide|drought|monsoon|rain|"
-    r"weather|nws|noaa|evacuat|disaster|fema|power-?outage|hail|lightning|wind|"
-    r"dust-?storm|fog|surge|erosion",
+    r"(flash)?floods?|flood(ed|ing|water|waters)|"
+    r"(snow|thunder|wind|ice|dust|sand|hail|rain|winter|tropical)?storms?|stormy|"
+    r"snow(s|y|fall|falls|ing)?|blizzards?|hurricanes?|typhoons?|cyclones?|"
+    r"tornado(e?s)?|twisters?|(earth)?quakes?|temblors?|tremors?|aftershocks?|tsunamis?|"
+    r"volcano(e?s)?|volcanic|erupt(s|ed|ing|ion|ions)?|lava|"
+    r"(wild|bush|brush|forest|grass)fires?|fireweather|heatwaves?|extremeheat|coldsnaps?|"
+    r"freez(e|es|ing)|frigid|windchill|arcticblast|icy|sleet|frost(s|y|bite)?|"
+    r"avalanches?|(land|mud)slides?|droughts?|monsoons?|rains?|rainy|rainfall|downpours?|"
+    r"weather|nws|noaa|evacuat(e|es|ed|ing|ion|ions)|disasters?|fema|poweroutages?|"
+    r"hail(stones?)?|lightning|winds?|windy|fog(gy)?|surges?|erosion",
     re.I,
 )
+
+
+def url_mentions_disaster(url: str) -> bool:
+    words = re.findall(r"[a-z]+", urlsplit(url).path.lower())
+    pairs = [a + b for a, b in zip(words, words[1:], strict=False)]
+    return any(DISASTER_WORDS.fullmatch(word) for word in words + pairs)
 
 
 def sample_urls(start: datetime, end: datetime, n: int, seed: int) -> list[str]:
@@ -216,7 +228,7 @@ def main() -> None:
             context = {t for t in themes if not t.startswith("NATURAL_DISASTER")}
             base_themes.update(context)
             tags = {t for t in themes if t.startswith(PREFIX)}
-            hit = bool(DISASTER_WORDS.search(urlsplit(url).path))
+            hit = url_mentions_disaster(url)
             host = urlsplit(url).hostname or "?"
             for tag in tags:
                 count[tag] += 1
@@ -278,7 +290,7 @@ def main() -> None:
             f"- Sample: {n_base} distinct disaster-tagged articles from {len(paths)} random "
             f"15-minute GKG files, {args.start} to {args.end}, seed {args.seed}\n"
             f"- Hazard mapping: `{hazards or 'none'}`\n"
-            "- on_topic = has another mapped hazard tag OR a disaster word in the URL; "
+            "- on_topic = has another mapped hazard tag OR a whole disaster word in the URL; "
             f"keep >= {args.keep}, exclude-candidate < {args.exclude}, "
             f"too-few < {args.min_n} articles\n"
             "- over-represented themes = non-disaster GKG themes at least 2x more common "
