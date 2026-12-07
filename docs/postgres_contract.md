@@ -11,7 +11,13 @@ These files contain ordinary PostgreSQL SQL. Compose or `initialize_postgres()` 
 - `live_coverage`: one row per state, optional `county_fips`, `coverage_date`, `disaster_type`, `window_start`, and `window_end`. Enforces `coverage_date = (window_start AT TIME ZONE 'UTC')::date`. Repeated writes replace cumulative counts for that window, making stream replay safe.
 - `coverage_scores`: predictions keyed by state, optional `county_fips`, `coverage_date`, `disaster_type`, `source`, and `model_version`.
 
-All coverage count tables (`historical_daily`, `historical_followup`, `live_coverage`) also include a nullable `high_confidence_article_count` column (`>= 0`) reserved for tag-confidence scoring.
+All coverage count tables (`historical_daily`, `historical_followup`, `live_coverage`) also include a nullable `high_confidence_article_count` column (`>= 0`): the articles in `observed_article_count` that carry at least one tag for that hazard scoring 0.6 or more in `tag_confidence.py` (see below). Batch v2 fills it for both historical tables; `live_coverage` may leave it null until the stream does the same.
+
+## Tag confidence
+
+GDELT assigns `NATURAL_DISASTER_*` tags by keyword, so some tags are mostly about something else: `ICE` is usually immigration news. `src/news_and_bias/tag_confidence.py` scores each tag by its `on_topic` share from the tag audit (`docs/gdelt_tag_audit.md`, `make audit-tags`). An article counts as high-confidence for a hazard when at least one of its tags that maps to that hazard scores `HIGH_CONFIDENCE` (0.6) or more. Tags the audit saw fewer than 10 times are unscored and never count.
+
+`high_confidence_article_count` follows `observed_article_count`: it is zero once at least one GKG file arrived and is never larger than `observed_article_count`. For complete-day comparisons, use it only where `gkg_day_complete` is true, as with `article_count`. Report both numbers: all-tags coverage (`observed_article_count` / `article_count`) and high-confidence coverage.
 
 ## Explicit column contract
 
