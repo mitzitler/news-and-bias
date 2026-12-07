@@ -68,13 +68,17 @@ def poll(last_seen=None, interval=60, timeout=20 * 60):
 def run(last_seen=None):
     last_seen = last_seen or load_last_seen()
     producer = make_producer()
+    # the file being worked on; only cleared once it's published, so a failure
+    # retries this file instead of polling again and jumping to a newer one
+    file_info = None
 
     while True:
-        try:
-            file_info = poll(last_seen=last_seen)
-        except TimeoutError:
-            print("no new file in 20 minutes, still waiting")
-            continue
+        if file_info is None:
+            try:
+                file_info = poll(last_seen=last_seen)
+            except TimeoutError:
+                print("no new file in 20 minutes, still waiting")
+                continue
 
         try:
             path = do_download(file_info)
@@ -96,6 +100,7 @@ def run(last_seen=None):
         print(f"published {count} rows from {path.name}")
         last_seen = file_info["timestamp"]
         save_last_seen(last_seen)
+        file_info = None
 
 
 if __name__ == "__main__":
