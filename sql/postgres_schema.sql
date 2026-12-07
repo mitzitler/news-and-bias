@@ -1,0 +1,134 @@
+-- Serving tables hold aggregates; raw GDELT and NOAA data stay in Parquet.
+CREATE TABLE IF NOT EXISTS historical_daily (
+    state TEXT NOT NULL CHECK (state ~ '^[A-Z]{2}$'),
+    county_fips TEXT CHECK (county_fips ~ '^[0-9]{5}$'),
+    county_name TEXT CHECK (county_name IS NULL OR county_fips IS NOT NULL),
+    coverage_date DATE NOT NULL,
+    disaster_type TEXT NOT NULL CHECK (btrim(disaster_type) <> ''),
+    within_noaa_window BOOLEAN NOT NULL DEFAULT FALSE,
+    noaa_event_count BIGINT NOT NULL DEFAULT 0 CHECK (noaa_event_count >= 0),
+    noaa_event_types TEXT[] NOT NULL DEFAULT '{}',
+    property_damage_usd NUMERIC(18, 2),
+    crop_damage_usd NUMERIC(18, 2),
+    deaths BIGINT,
+    injuries BIGINT,
+    observed_article_count BIGINT,
+    article_count BIGINT,
+    observed_source_count BIGINT,
+    baseline_article_count BIGINT,
+    observed_baseline_article_count BIGINT CHECK (observed_baseline_article_count >= 0),
+    high_confidence_article_count BIGINT CHECK (high_confidence_article_count >= 0),
+    gkg_files_received INTEGER,
+    gkg_day_complete BOOLEAN NOT NULL DEFAULT FALSE,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT historical_daily_counts_nonnegative CHECK (
+        observed_article_count >= 0 AND article_count >= 0
+        AND observed_source_count >= 0 AND baseline_article_count >= 0
+        AND gkg_files_received BETWEEN 0 AND 96
+    ),
+    CONSTRAINT historical_daily_complete_count CHECK (
+        article_count IS NULL OR gkg_day_complete
+    ),
+    CONSTRAINT historical_daily_complete_files CHECK (
+        NOT gkg_day_complete OR gkg_files_received IS NOT DISTINCT FROM 96
+    ),
+    CONSTRAINT historical_daily_key UNIQUE NULLS NOT DISTINCT
+        (state, county_fips, coverage_date, disaster_type)
+);
+
+CREATE INDEX IF NOT EXISTS historical_daily_by_date
+    ON historical_daily (coverage_date DESC, state, disaster_type);
+
+CREATE TABLE IF NOT EXISTS historical_followup (
+    state TEXT NOT NULL CHECK (state ~ '^[A-Z]{2}$'),
+    county_fips TEXT CHECK (county_fips ~ '^[0-9]{5}$'),
+    county_name TEXT CHECK (county_name IS NULL OR county_fips IS NOT NULL),
+    coverage_date DATE NOT NULL,
+    disaster_type TEXT NOT NULL CHECK (btrim(disaster_type) <> ''),
+    event_start_date DATE NOT NULL,
+    coverage_lag_days INTEGER NOT NULL,
+    noaa_event_count BIGINT NOT NULL DEFAULT 0 CHECK (noaa_event_count >= 0),
+    noaa_event_types TEXT[] NOT NULL DEFAULT '{}',
+    property_damage_usd NUMERIC(18, 2),
+    crop_damage_usd NUMERIC(18, 2),
+    deaths BIGINT,
+    injuries BIGINT,
+    observed_article_count BIGINT,
+    article_count BIGINT,
+    observed_source_count BIGINT,
+    baseline_article_count BIGINT,
+    observed_baseline_article_count BIGINT CHECK (observed_baseline_article_count >= 0),
+    high_confidence_article_count BIGINT CHECK (high_confidence_article_count >= 0),
+    gkg_files_received INTEGER,
+    gkg_day_complete BOOLEAN NOT NULL DEFAULT FALSE,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT historical_followup_lag_matches_date CHECK (
+        coverage_lag_days = coverage_date - event_start_date
+        AND coverage_lag_days >= 0
+    ),
+    CONSTRAINT historical_followup_counts_nonnegative CHECK (
+        observed_article_count >= 0 AND article_count >= 0
+        AND observed_source_count >= 0 AND baseline_article_count >= 0
+        AND gkg_files_received BETWEEN 0 AND 96
+    ),
+    CONSTRAINT historical_followup_complete_count CHECK (
+        article_count IS NULL OR gkg_day_complete
+    ),
+    CONSTRAINT historical_followup_complete_files CHECK (
+        NOT gkg_day_complete OR gkg_files_received IS NOT DISTINCT FROM 96
+    ),
+    CONSTRAINT historical_followup_key UNIQUE NULLS NOT DISTINCT
+        (state, county_fips, coverage_date, disaster_type, event_start_date)
+);
+
+CREATE INDEX IF NOT EXISTS historical_followup_by_date
+    ON historical_followup (coverage_date DESC, state, disaster_type);
+
+CREATE INDEX IF NOT EXISTS historical_followup_by_event_start
+    ON historical_followup (event_start_date DESC, state, disaster_type);
+
+CREATE TABLE IF NOT EXISTS live_coverage (
+    state TEXT NOT NULL CHECK (state ~ '^[A-Z]{2}$'),
+    county_fips TEXT CHECK (county_fips ~ '^[0-9]{5}$'),
+    county_name TEXT CHECK (county_name IS NULL OR county_fips IS NOT NULL),
+    coverage_date DATE NOT NULL,
+    disaster_type TEXT NOT NULL CHECK (btrim(disaster_type) <> ''),
+    window_start TIMESTAMPTZ NOT NULL,
+    window_end TIMESTAMPTZ NOT NULL,
+    observed_article_count BIGINT NOT NULL CHECK (observed_article_count >= 0),
+    baseline_article_count BIGINT,
+    observed_source_count BIGINT,
+    high_confidence_article_count BIGINT CHECK (high_confidence_article_count >= 0),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT live_window_order CHECK (window_end > window_start),
+    CONSTRAINT live_coverage_date_matches_window CHECK (
+        coverage_date = (window_start AT TIME ZONE 'UTC')::date
+    ),
+    CONSTRAINT live_optional_counts_nonnegative CHECK (
+        baseline_article_count >= 0 AND observed_source_count >= 0
+    ),
+    CONSTRAINT live_coverage_key UNIQUE NULLS NOT DISTINCT
+        (state, county_fips, coverage_date, disaster_type, window_start, window_end)
+);
+
+CREATE INDEX IF NOT EXISTS live_coverage_by_date
+    ON live_coverage (coverage_date DESC, state, disaster_type);
+
+CREATE TABLE IF NOT EXISTS coverage_scores (
+    state TEXT NOT NULL CHECK (state ~ '^[A-Z]{2}$'),
+    county_fips TEXT CHECK (county_fips ~ '^[0-9]{5}$'),
+    county_name TEXT CHECK (county_name IS NULL OR county_fips IS NOT NULL),
+    coverage_date DATE NOT NULL,
+    disaster_type TEXT NOT NULL CHECK (btrim(disaster_type) <> ''),
+    source TEXT NOT NULL CHECK (source IN ('historical', 'live')),
+    model_version TEXT NOT NULL CHECK (btrim(model_version) <> ''),
+    predicted_article_count NUMERIC(18, 4) NOT NULL CHECK (predicted_article_count >= 0),
+    observed_article_count BIGINT CHECK (observed_article_count >= 0),
+    baseline_article_count BIGINT CHECK (baseline_article_count >= 0),
+    scored_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT coverage_scores_key UNIQUE NULLS NOT DISTINCT
+        (state, county_fips, coverage_date, disaster_type, source, model_version)
+);
+
+CREATE INDEX IF NOT EXISTS coverage_scores_by_date
+    ON coverage_scores (coverage_date DESC, state, disaster_type);

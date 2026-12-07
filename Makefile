@@ -1,4 +1,6 @@
-.PHONY: help up down poll stream backfill clean-data join train dashboard test lint fmt
+.PHONY: help up down poll stream backfill clean-data join train dashboard postgres-init load-historical test test-serving lint fmt
+
+PYTHON ?= $(if $(shell command -v uv 2>/dev/null),uv run python,.venv/bin/python)
 
 help:  ## List commands
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -30,8 +32,17 @@ train:  ## Batch layer: train and save the model
 dashboard:  ## Serving layer: run the Streamlit dashboard
 	uv run streamlit run dashboard/app.py
 
+postgres-init:  ## Create serving tables in the configured Postgres database
+	uv run python -m news_and_bias.serving.postgres init $(ARGS)
+
+load-historical:  ## Serving layer: load joined Parquet (ARGS="--input path")
+	uv run python -m news_and_bias.serving.postgres load-historical $(ARGS)
+
 test:  ## Run tests
 	uv run pytest || [ $$? -eq 5 ]
+
+test-serving:  ## Test with an isolated Compose Postgres; requires uv (or .venv) and Docker
+	$(PYTHON) scripts/check_postgres.py $(ARGS)
 
 lint:  ## Check style
 	uv run ruff check . && uv run ruff format --check .

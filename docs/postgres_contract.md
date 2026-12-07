@@ -1,0 +1,96 @@
+# Postgres serving contract
+
+`sql/postgres_schema.sql` creates four tables for the batch job, live stream, and dashboard. New Compose volumes initialize from this file. `make postgres-init` creates missing tables in the database configured by `POSTGRES_URL`. The Compose init mount does not rerun against existing volumes, so run `make postgres-init` after updating the schema.
+
+These files contain ordinary PostgreSQL SQL. Compose or `initialize_postgres()` executes that SQL on the database server; saving the files alone does not create any database objects. The Python functions use the `psycopg` driver, not an ORM.
+
+## Tables
+
+- `historical_daily`: one row per state, optional `county_fips`, `coverage_date`, and `disaster_type`. Includes `within_noaa_window` and `noaa_event_types` (`TEXT[]`). `article_count` stays null until all 96 GKG quarter-hour files arrived; `observed_article_count` may be zero after at least one file arrived. `baseline_article_count` stores complete baseline volume; `observed_baseline_article_count` can retain a partial baseline count.
+- `historical_followup`: one row per state, optional `county_fips`, `coverage_date`, `disaster_type`, and `event_start_date`, with required `coverage_lag_days` (`coverage_date - event_start_date >= 0`). Separating daily and follow-up tables prevents double-counting when summing across rows.
+- `live_coverage`: one row per state, optional `county_fips`, `coverage_date`, `disaster_type`, `window_start`, and `window_end`. Enforces `coverage_date = (window_start AT TIME ZONE 'UTC')::date`. Repeated writes replace cumulative counts for that window, making stream replay safe.
+- `coverage_scores`: predictions keyed by state, optional `county_fips`, `coverage_date`, `disaster_type`, `source`, and `model_version`.
+
+All coverage count tables (`historical_daily`, `historical_followup`, `live_coverage`) also include a nullable `high_confidence_article_count` column (`>= 0`) reserved for tag-confidence scoring.
+
+## Explicit column contract
+
+Loaders do **not** rename, default, or silently drop unknown columns. Callers (including Batch v2's final `select`) must supply the stored column names below; unknown columns or missing required fields raise `ValueError`.
+
+| Column | Type | `historical_daily` | `historical_followup` | `live_coverage` | `coverage_scores` |
+|---|---|---|---|---|---|
+| `state` | `TEXT` (`^[A-Z]{2}$`) | required | required | required | required |
+| `county_fips` | `TEXT` (`^[0-9]{5}$`) | nullable | nullable | nullable | nullable |
+| `county_name` | `TEXT` (requires `county_fips`) | nullable | nullable | nullable | nullable |
+| `coverage_date` | `DATE` | required | required | required | required |
+| `disaster_type` | `TEXT` (lowercase `hazards.py` key) | required | required | required | required |
+| `event_start_date` | `DATE` | — | required | — | — |
+| `coverage_lag_days` | `INTEGER` | — | required | — | — |
+| `within_noaa_window` | `BOOLEAN` (default `FALSE`) | optional | — | — | — |
+| `noaa_event_count` | `BIGINT` (default `0`) | optional | optional | — | — |
+| `noaa_event_types` | `TEXT[]` (default `'{}'`) | optional | optional | — | — |
+| `property_damage_usd` | `NUMERIC(18, 2)` | nullable | nullable | — | — |
+| `crop_damage_usd` | `NUMERIC(18, 2)` | nullable | nullable | — | — |
+| `deaths` | `BIGINT` | nullable | nullable | — | — |
+| `injuries` | `BIGINT` | nullable | nullable | — | — |
+| `observed_article_count` | `BIGINT` | nullable | nullable | required | nullable |
+| `article_count` | `BIGINT` | nullable | nullable | — | — |
+| `observed_source_count` | `BIGINT` | nullable | nullable | nullable | — |
+| `baseline_article_count` | `BIGINT` | nullable | nullable | nullable | nullable |
+| `observed_baseline_article_count` | `BIGINT` | nullable | nullable | — | — |
+| `high_confidence_article_count` | `BIGINT` | nullable | nullable | nullable | — |
+| `gkg_files_received` | `INTEGER` (0..96) | nullable | nullable | — | — |
+| `gkg_day_complete` | `BOOLEAN` (default `FALSE`) | optional | optional | — | — |
+| `window_start` | `TIMESTAMPTZ` | — | — | required | — |
+| `window_end` | `TIMESTAMPTZ` | — | — | required | — |
+| `source` | `TEXT` (`historical` \| `live`) | — | — | — | required |
+| `model_version` | `TEXT` | — | — | — | required |
+| `predicted_article_count` | `NUMERIC(18, 4)` | — | — | — | required |
+
+`disaster_type` preserves the exact lowercase hazard key from `hazards.py` (for example `"flood"`, `"tornado"`, `"heat"`, `"unmapped_gdelt"`). Present-but-`None` values for defaulted columns (`within_noaa_window`, `noaa_event_count`, `noaa_event_types`, `gkg_day_complete`) are coerced to their SQL defaults instead of failing with `NOT NULL` errors.
+
+## County geography
+
+`county_fips` is the full five-digit string, such as `01001`, retaining its leading zero. `county_name` is optional descriptive metadata and is never the join key. A null FIPS identifies a state aggregate. A row with a county name but no FIPS is rejected to prevent accidentally treating a county count as a state total. NOAA forecast-zone (`Z`) and marine (`M`) codes must not be supplied as county FIPS.
+
+All four uniqueness constraints include `county_fips` with `NULLS NOT DISTINCT`, keeping repeated state-level writes idempotent while isolating county rows in the same state.
+
+## Batch handoff
+
+```bash
+make postgres-init
+make load-historical ARGS="--input data/curated/disaster_coverage/2025-07-05_2025-07-06 --start 2025-07-05 --end 2025-07-06 --batch-size 1000"
+```
+
+`load-historical` streams both `<input>/daily` and `<input>/followup` via `toLocalIterator()` inside **one single transaction** (with `--start`/`--end` optional, defaulting to inferred bounds). For `historical_daily`, `replace_historical_daily` deletes existing rows within the `coverage_date` range before inserting replacements; for `historical_followup`, `replace_historical_followup` deletes by `event_start_date` instead of `coverage_date` so follow-up windows from earlier event cohorts remain intact. If either table fails, the whole transaction rolls back.
+
+## Dashboard and stream calls
+
+```python
+from datetime import date
+from news_and_bias.serving.postgres import connect_postgres, read_historical_daily
+
+with connect_postgres() as connection:
+    rows = read_historical_daily(connection, date(2025, 7, 5), date(2025, 7, 6), state="TX")
+    county_rows = read_historical_daily(
+        connection, date(2025, 7, 5), date(2025, 7, 6), county_fips="48201"
+    )
+```
+
+`read_historical_daily()`, `read_historical_followup()`, `read_live_coverage()`, and `read_coverage_scores()` accept `start_date`, `end_date`, `state`, `limit`, `county_fips`, and `geography`. Calls without a county filter return state rows by default so dashboards do not mix state totals with county counts. Use `geography="county"` for county rows or `geography="all"` to inspect both. Date bounds are inclusive. `limit` defaults to `None` (no truncation); if an explicit `limit` is supplied and more matching rows exist, the reader raises `ValueError` instead of silently truncating.
+
+For `foreachBatch`, call `upsert_live_coverage(connection, batch.toLocalIterator())` inside the `with connect_postgres() as connection:` context. Each row must include `state`, `coverage_date` (matching `window_start` UTC date), `disaster_type`, `window_start`, `window_end`, and cumulative `observed_article_count`.
+
+## Verification
+
+Run the full suite with an isolated temporary Compose database:
+
+```bash
+make test-serving
+```
+
+Or against an already running Postgres 16 database:
+
+```bash
+POSTGRES_TEST_DSN=postgresql://gdelt:gdelt@localhost:5432/gdelt uv run pytest tests/test_postgres.py -q
+```
