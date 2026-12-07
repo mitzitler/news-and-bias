@@ -50,7 +50,14 @@ HAZARDS = {
             "Marine Tropical Depression",
             "Marine Hurricane/Typhoon",
         ),
-        ("HURRICANE", "TYPHOON", "TROPICAL_STORM", "TROPICAL_CYCLONE", "TROPICAL_DEPRESSION"),
+        (
+            "HURRICANE",
+            "TYPHOON",
+            "TROPICAL_STORM",
+            "TROPICAL_CYCLONE",
+            "TROPICAL_DEPRESSION",
+            "CYCLONE",
+        ),
     ),
     "coastal_hazard": (
         (
@@ -78,8 +85,8 @@ HAZARDS = {
     "debris_flow": (("Debris Flow",), ("DEBRIS_FLOW", "LANDSLIDE", "MUDSLIDE")),
     "avalanche": (("Avalanche",), ("AVALANCHE",)),
     "tsunami": (("Tsunami",), ("TSUNAMI",)),
-    "earthquake": ((), ("EARTHQUAKE", "TEMBLOR", "AFTERSHOCK")),
-    "volcano": ((), ("VOLCAN", "LAVA")),
+    "earthquake": ((), ("EARTHQUAKE", "TEMBLOR", "AFTERSHOCK", "TREMOR")),
+    "volcano": (("Volcanic Ash",), ("VOLCAN", "LAVA", "ERUPTION")),
 }
 
 NOAA_HAZARDS = {

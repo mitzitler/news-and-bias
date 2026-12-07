@@ -69,12 +69,14 @@ def clean_noaa(spark: SparkSession, paths: list[str]) -> DataFrame:
     def parse_row(row):
         try:
             event = parse_noaa_event(row.asDict())
-            return (*event, row.EVENT_ID) if event is not None else None
+            if event is None:
+                raise ValueError(f"Unsupported or missing STATE: {row.STATE!r}")
+            return (*event, row.EVENT_ID)
         except ValueError as error:
             return (*([None] * (len(NOAA_EVENT_SCHEMA) - 2)), [str(error)], row.EVENT_ID)
 
     raw = spark.read.options(header=True, multiLine=True, escape='"').csv(paths)
-    rows = raw.select(*NOAA_EVENT_COLUMNS).rdd.map(parse_row).filter(lambda row: row is not None)
+    rows = raw.select(*NOAA_EVENT_COLUMNS).rdd.map(parse_row)
     return spark.createDataFrame(rows, NOAA_EVENT_SCHEMA).withColumn(
         "coverage_date", F.to_date("began_at_utc")
     )

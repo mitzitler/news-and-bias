@@ -1,6 +1,7 @@
 import sys
 from datetime import date, timedelta
 
+import pytest
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 
@@ -12,10 +13,11 @@ from news_and_bias.batch.join import (
     expand_event_days,
     followup_coverage,
     serving_columns,
+    write_coverage_outputs,
 )
 
 
-def test_county_matching_and_state_fallback(monkeypatch):
+def test_county_matching_and_state_fallback(monkeypatch, tmp_path):
     monkeypatch.setenv("PYSPARK_PYTHON", sys.executable)
     spark = (
         SparkSession.builder.master("local[2]")
@@ -29,6 +31,7 @@ def test_county_matching_and_state_fallback(monkeypatch):
                 (1, "TX", day, "Flash Flood", "C", "48001", "ANDERSON", 100, 0, 1, 0),
                 (2, "TX", day, "Flash Flood", "C", "48003", "ANDREWS", 200, 0, 0, 0),
                 (3, "TX", day, "Flash Flood", "Z", None, "ZONE", 300, 0, 0, 0),
+                (4, "TX", day, "Flash Flood", "M", None, "MARINE", 900, 0, 9, 0),
             ],
             "event_id long, state string, coverage_date date, event_type string, cz_type string, "
             "county_fips string, cz_name string, property_damage_usd long, crop_damage_usd long, "
@@ -55,6 +58,7 @@ def test_county_matching_and_state_fallback(monkeypatch):
         names = events.filter("county_fips IS NOT NULL").select(
             "state", "county_fips", F.col("cz_name").alias("county_name")
         )
+        daily_outputs, timelines = [], []
         for county in (False, True):
             noaa = aggregate_noaa(events, county=county)
             news = aggregate_disaster_news(articles, county=county)
@@ -64,6 +68,11 @@ def test_county_matching_and_state_fallback(monkeypatch):
                 noaa, news.filter(F.col("coverage_date") == day), baseline, archives, windows
             )
             stored = serving_columns(daily, names, followup=False)
+            timeline = serving_columns(
+                followup_coverage(windows, news, baseline, archives), names, followup=True
+            )
+            daily_outputs.append(stored)
+            timelines.append(timeline)
             rows = {r.county_fips: r for r in stored.collect()}
             if not county:
                 assert len(rows) == 1
@@ -71,6 +80,7 @@ def test_county_matching_and_state_fallback(monkeypatch):
                 assert rows[None].article_count == 3
                 assert rows[None].baseline_article_count == 4
                 assert rows[None].county_name is None
+                assert rows[None].deaths == 1  # Marine deaths do not enter land coverage.
                 continue
             assert set(rows) == {"48001", "48003", "48005"}
             assert rows["48001"].article_count == 1
@@ -81,9 +91,6 @@ def test_county_matching_and_state_fallback(monkeypatch):
             assert not rows["48005"].within_noaa_window
             assert rows["48005"].noaa_event_types == []
             assert rows["48005"].county_name is None
-            timeline = serving_columns(
-                followup_coverage(windows, news, baseline, archives), names, followup=True
-            )
             lags = {(r.county_fips, r.coverage_lag_days): r for r in timeline.collect()}
             assert len(lags) == 30
             assert lags["48001", 14].observed_article_count == 1
@@ -92,5 +99,13 @@ def test_county_matching_and_state_fallback(monkeypatch):
             assert "hazard" not in stored.columns
             assert "coverage_share" not in stored.columns
             assert "within_noaa_window" not in timeline.columns
+        output = str(tmp_path / "run-example")
+        write_coverage_outputs(daily_outputs, timelines, output)
+        assert spark.read.parquet(f"{output}/daily").count() == 4
+        assert spark.read.parquet(f"{output}/followup").count() == 45
+        assert (tmp_path / "run-example/daily/_SUCCESS").exists()
+        assert (tmp_path / "run-example/followup/_SUCCESS").exists()
+        with pytest.raises(Exception, match="PATH_ALREADY_EXISTS"):
+            write_coverage_outputs(daily_outputs, timelines, output)
     finally:
         spark.stop()

@@ -132,3 +132,13 @@ CREATE TABLE IF NOT EXISTS coverage_scores (
 
 CREATE INDEX IF NOT EXISTS coverage_scores_by_date
     ON coverage_scores (coverage_date DESC, state, disaster_type);
+
+-- Query one geography view, never add county detail to its overlapping state totals.
+CREATE OR REPLACE VIEW historical_daily_state AS
+    SELECT *, 'state'::text AS geography_level FROM historical_daily WHERE county_fips IS NULL;
+CREATE OR REPLACE VIEW historical_daily_county AS
+    SELECT *, 'county'::text AS geography_level FROM historical_daily WHERE county_fips IS NOT NULL;
+CREATE OR REPLACE VIEW historical_followup_state AS
+    SELECT *, 'state'::text AS geography_level FROM historical_followup WHERE county_fips IS NULL;
+CREATE OR REPLACE VIEW historical_followup_county AS
+    SELECT *, 'county'::text AS geography_level FROM historical_followup WHERE county_fips IS NOT NULL;

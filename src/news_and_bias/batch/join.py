@@ -3,6 +3,7 @@
 import os
 import sys
 from datetime import timedelta
+from uuid import uuid4
 
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
@@ -55,6 +56,8 @@ def summarize_coverage(noaa: DataFrame, gdelt: DataFrame, archive_days: DataFram
 
 def aggregate_noaa(events: DataFrame, *, county: bool = False) -> DataFrame:
     keys = [*HAZARD_KEYS, "county_fips"] if county else HAZARD_KEYS
+    if "cz_type" in events.columns:
+        events = events.filter(F.col("cz_type").isNull() | (F.col("cz_type") != "M"))
     if county:
         events = events.filter((F.col("cz_type") == "C") & F.col("county_fips").isNotNull())
     mapping = F.create_map(*[F.lit(value) for pair in NOAA_HAZARDS.items() for value in pair])
@@ -182,6 +185,12 @@ def serving_columns(rows: DataFrame, county_names: DataFrame, *, followup: bool)
     )
 
 
+def write_coverage_outputs(daily: list[DataFrame], followup: list[DataFrame], output: str) -> None:
+    """Write each combined geography table once into a fresh run directory."""
+    daily[0].unionByName(daily[1]).write.mode("errorifexists").parquet(f"{output}/daily")
+    followup[0].unionByName(followup[1]).write.mode("errorifexists").parquet(f"{output}/followup")
+
+
 def main() -> None:
     start, end = date_range_arguments(__doc__)
     root = data_root()
@@ -204,10 +213,12 @@ def main() -> None:
         )
         articles = spark.read.parquet(f"{root}/clean/gdelt_disasters").where(followup)
         archive_days = spark.read.parquet(f"{root}/clean/gdelt_days").where(followup)
-        output = f"{root}/curated/disaster_coverage/{start}_{end}"
+        output = f"{root}/curated/disaster_coverage/{start}_{end}/run-{uuid4().hex}"
+        daily_outputs, followup_outputs, cached = [], [], []
         for county in (False, True):
             noaa = aggregate_noaa(events.where(recent), county=county).cache()
             news = aggregate_disaster_news(articles, county=county).cache()
+            cached.extend([noaa, news])
             baseline_name = "gdelt_county_baseline" if county else "gdelt_baseline"
             baseline = spark.read.parquet(f"{root}/clean/{baseline_name}").where(followup)
             event_days = expand_event_days(noaa)
@@ -220,15 +231,11 @@ def main() -> None:
                 baseline,
                 archive_days,
             )
-            mode = "append" if county else "overwrite"
-            serving_columns(daily, county_names, followup=False).write.mode(mode).parquet(
-                f"{output}/daily"
-            )
-            serving_columns(timeline, county_names, followup=True).write.mode(mode).parquet(
-                f"{output}/followup"
-            )
-            noaa.unpersist()
-            news.unpersist()
+            daily_outputs.append(serving_columns(daily, county_names, followup=False))
+            followup_outputs.append(serving_columns(timeline, county_names, followup=True))
+        write_coverage_outputs(daily_outputs, followup_outputs, output)
+        for frame in cached:
+            frame.unpersist()
         print(f"Daily coverage and event follow-up written to {output}")
     finally:
         spark.stop()
