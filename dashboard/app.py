@@ -3,10 +3,12 @@
 Reads only from the Postgres serving tables. Run with `make dashboard`.
 """
 
+import math
 from datetime import UTC, date, datetime, timedelta
 
 import pandas as pd
 import plotly.express as px
+import plotly.graph_objects as go
 import psycopg
 import streamlit as st
 
@@ -18,13 +20,61 @@ SETUP_HINT = (
     "To try it with sample data: `make up && make seed-dashboard`. "
     "For real data, load a batch run with `make load-batch`."
 )
+SOURCE = "Source: GDELT Global Knowledge Graph; NOAA Storm Events Database."
 METRICS = {
+    "Coverage gap": "coverage_index",
     "Articles": "articles",
     "Share of the state's news": "share",
-    "Articles per unit of NOAA impact": "articles_per_impact",
 }
 
-st.set_page_config(page_title="News and Bias", layout="wide")
+# Editorial palette: near-black ink, warm grays, blue for "more", red for "less".
+INK = "#121212"
+SECONDARY = "#52514e"
+MUTED = "#898781"
+RULE = "#e1e0d9"
+NEUTRAL = "#f0efec"
+NO_DATA = "#ffffff"
+BLUE = "#2a78d6"
+RED = "#e34948"
+SANS = "Libre Franklin, Helvetica Neue, Arial, sans-serif"
+# Diverging on log10(coverage index): 10x less (red) through typical (gray) to 10x more (blue).
+GAP_SCALE = [
+    (0.0, "#a92e2d"),
+    (0.25, RED),
+    (0.42, "#f4b3b0"),
+    (0.5, NEUTRAL),
+    (0.58, "#9ec5f4"),
+    (0.75, BLUE),
+    (1.0, "#1c5cab"),
+]
+BLUE_SCALE = ["#e7f0fc", "#9ec5f4", "#5598e7", "#256abf", "#0d366b"]
+# Zoom and pan from the chart toolbar; scroll zoom stays off so it never hijacks page scrolling.
+CHART_CONFIG = {
+    "scrollZoom": False,
+    "displaylogo": False,
+    "modeBarButtonsToRemove": ["lasso2d", "select2d"],
+}
+GAP_TICKS = {-1: "10× less", -0.5: "3× less", 0: "Typical", 0.5: "3× more", 1: "10× more"}
+
+st.set_page_config(page_title="News and Bias", layout="wide", initial_sidebar_state="collapsed")
+st.markdown(
+    f"""
+    <style>
+    @import url("https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,400..700&display=swap");
+    h1, h2, h3 {{ font-family: "Source Serif 4", Georgia, "Times New Roman", serif !important; }}
+    .block-container {{ max-width: 1080px; padding-top: 2.5rem; }}
+    h1 {{ font-size: 2.6rem !important; font-weight: 700 !important; letter-spacing: -0.01em; }}
+    h3 {{ font-weight: 700 !important; }}
+    .dek {{ color: {SECONDARY}; font-size: 1.05rem; line-height: 1.5; max-width: 46rem;
+            margin: -0.4rem 0 0.8rem; }}
+    .source {{ color: {MUTED}; font-size: 0.78rem; border-top: 1px solid {RULE};
+               padding-top: 0.4rem; margin-top: 0.2rem; }}
+    .glossary dt {{ font-weight: 700; margin-top: 1rem; }}
+    .glossary dd {{ margin: 0.2rem 0 0 0; color: {SECONDARY}; max-width: 46rem; }}
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
 
 
 @st.cache_data(ttl=600)
@@ -58,12 +108,74 @@ def load_scores(start: date, end: date) -> list[dict]:
 
 
 def hazard_label(hazard: str) -> str:
-    return hazard.replace("_", " ").capitalize()
+    return hazard.replace("_", " ")
+
+
+def gap_phrase(index: float) -> str:
+    if pd.isna(index):
+        return "no NOAA impact"
+    if index == 0:
+        return "no coverage at all"
+    if 0.9 <= index <= 1.1:
+        return "about typical coverage"
+    if index < 1:
+        return f"{1 / index:.1f}× less coverage than typical"
+    return f"{index:.1f}× more coverage than typical"
+
+
+def money(value: float) -> str:
+    if value >= 1e9:
+        return f"${value / 1e9:.1f} billion"
+    if value >= 1e6:
+        return f"${value / 1e6:.0f} million"
+    return f"${value:,.0f}"
+
+
+def headline(title: str, dek: str | None = None) -> None:
+    st.markdown(f"### {title}")
+    if dek:
+        st.markdown(f'<p class="dek">{dek}</p>', unsafe_allow_html=True)
+
+
+def source(note: str = "") -> None:
+    st.markdown(f'<p class="source">{SOURCE} {note}</p>', unsafe_allow_html=True)
+
+
+def style(figure: go.Figure, height: int) -> go.Figure:
+    """Quiet chrome: no frame, dotted horizontal rules only, gray type, white hover cards."""
+    figure.update_layout(
+        template="simple_white",
+        height=height,
+        font={"family": SANS, "size": 13, "color": SECONDARY},
+        paper_bgcolor="white",
+        plot_bgcolor="white",
+        margin={"l": 0, "r": 10, "t": 10, "b": 0},
+        hoverlabel={
+            "bgcolor": "white",
+            "bordercolor": RULE,
+            "font": {"family": SANS, "color": INK},
+        },
+        showlegend=False,
+    )
+    figure.update_xaxes(
+        showgrid=False, zeroline=False, linecolor=RULE, ticks="", title_font_color=MUTED
+    )
+    figure.update_yaxes(
+        showgrid=True, gridcolor=RULE, griddash="dot", zeroline=False, showline=False,
+        ticks="", title_font_color=MUTED,
+    )  # fmt: skip
+    return figure
+
+
+def date_range(picked: tuple[date, ...]) -> tuple[date, date]:
+    return picked if len(picked) == 2 else (picked[0], picked[0])
 
 
 st.title("News coverage of US disasters")
-st.caption(
-    "GDELT news articles about each disaster type, next to the deaths and damage NOAA recorded."
+st.markdown(
+    '<p class="dek">How much news coverage US natural disasters received, next to the deaths '
+    "and damage NOAA recorded for each one.</p>",
+    unsafe_allow_html=True,
 )
 
 try:
@@ -72,173 +184,399 @@ except (psycopg.OperationalError, KeyError) as error:
     st.error(f"Can't reach the serving database ({error}). {SETUP_HINT}")
     st.stop()
 
-# Sidebar filters apply to the two historical tabs.
-daily: list[dict] = []
-hazard = None
-high_confidence = False
-start = end = None
-with st.sidebar:
-    st.header("Filters")
+gap_tab, timeline_tab, live_tab, findings_tab, glossary_tab = st.tabs(
+    ["Coverage gap", "Disaster timeline", "Live", "Findings", "Glossary"]
+)
+
+with gap_tab:
     if bounds is None:
         st.info(f"No historical data yet. {SETUP_HINT}")
     else:
-        picked = st.date_input(
-            "Dates", value=bounds, min_value=bounds[0], max_value=bounds[1], format="YYYY-MM-DD"
-        )
-        start, end = picked if len(picked) == 2 else (picked[0], picked[0])
-        daily = load_daily(start, end)
-        hazard_options = dd.hazards(daily)
-        if hazard_options:
-            hazard = st.selectbox(
-                "Disaster type",
-                hazard_options,
-                index=hazard_options.index("flood") if "flood" in hazard_options else 0,
-                format_func=hazard_label,
+        with st.expander("Filters", expanded=True):
+            dates_column, hazard_column, confidence_column = st.columns(
+                [2, 2, 1.4], vertical_alignment="bottom"
             )
-        confidence_ready = dd.has_high_confidence(daily)
-        high_confidence = st.toggle(
-            "High-confidence articles only",
-            disabled=not confidence_ready,
-            help="Counts only articles whose disaster tag scored 0.6 or more."
-            if confidence_ready
-            else "Not available until tag-confidence scores are loaded (PR #9).",
-        )
-
-gap_tab, timeline_tab, live_tab = st.tabs(["Coverage gap", "Disaster timeline", "Live"])
-
-with gap_tab:
-    table = dd.state_gap_table(daily, hazard, high_confidence=high_confidence) if hazard else None
-    if table is None or table.empty:
-        st.info("No coverage rows for these filters.")
-    else:
-        metric_label = st.radio("Color states by", list(METRICS), horizontal=True)
-        metric = METRICS[metric_label]
-        figure = px.choropleth(
-            table,
-            locations="state",
-            locationmode="USA-states",
-            scope="usa",
-            color=metric,
-            color_continuous_scale="Blues",
-            hover_name="state",
-            hover_data={
-                "state": False,
-                "articles": ":,.0f",
-                "share": ":.2%",
-                "noaa_events": True,
-                "deaths": True,
-                "damage_usd": ":$,.0f",
-                "partial_days": True,
-            },
-            labels={metric: metric_label},
-        )
-        figure.update_layout(margin={"l": 0, "r": 0, "t": 10, "b": 0}, height=460)
-        st.plotly_chart(figure, width="stretch")
-        if metric == "articles_per_impact":
-            st.caption(
-                "Impact counts each death and each $1M of property and crop damage as one unit. "
-                "States with no NOAA impact in range are blank."
+            start, end = date_range(
+                dates_column.date_input(
+                    "Dates",
+                    value=bounds,
+                    min_value=bounds[0],
+                    max_value=bounds[1],
+                    format="YYYY-MM-DD",
+                    key="gap_dates",
+                )
             )
-        if table["partial_days"].sum():
-            st.caption(
-                "Some days are missing GKG files; those days count only the articles that arrived."
+            daily = load_daily(start, end)
+            hazard_options = dd.hazards(daily)
+            hazard = (
+                hazard_column.selectbox(
+                    "Disaster type on the map",
+                    hazard_options,
+                    index=hazard_options.index("flood") if "flood" in hazard_options else 0,
+                    format_func=lambda value: hazard_label(value).capitalize(),
+                    key="gap_hazard",
+                )
+                if hazard_options
+                else None
+            )
+            confidence_ready = dd.has_high_confidence(daily)
+            high_confidence = confidence_column.toggle(
+                "High-confidence articles only",
+                disabled=not confidence_ready,
+                help="Counts only articles whose disaster tag scored 0.6 or more."
+                if confidence_ready
+                else "Not available until tag-confidence scores are loaded (PR #9).",
+                key="gap_confidence",
             )
 
-        # Every hazard at once, so low-coverage disasters stand out against the rest.
-        frames = [
-            dd.state_gap_table(daily, other, high_confidence=high_confidence).assign(
-                hazard=hazard_label(other)
-            )
-            for other in dd.hazards(daily)
-        ]
-        scatter = pd.concat(frames, ignore_index=True)
-        scatter = scatter[(scatter["impact"] > 0) & (scatter["articles"] > 0)]
-        st.subheader("Coverage against NOAA impact")
-        if scatter.empty:
-            st.info("No disasters with NOAA deaths or damage in this range.")
+        table = (
+            dd.state_gap_table(daily, hazard, high_confidence=high_confidence) if hazard else None
+        )
+        if table is None or table.empty:
+            st.info("No coverage rows for these filters.")
         else:
-            figure = px.scatter(
-                scatter.astype({"articles": float, "impact": float}),
-                x="impact",
-                y="articles",
-                color="hazard",
-                text="state",
-                log_x=True,
-                log_y=True,
-                hover_data={"deaths": True, "damage_usd": ":$,.0f"},
-                labels={
-                    "impact": "NOAA impact (deaths + $1M damage units)",
-                    "articles": "Articles",
-                },
+            gaps = dd.coverage_gaps(daily, high_confidence=high_confidence)
+            table = table.merge(
+                gaps.loc[gaps["disaster_type"] == hazard, ["state", "coverage_index"]],
+                on="state",
+                how="left",
             )
-            figure.update_traces(textposition="top center")
-            figure.update_layout(height=420, margin={"t": 10})
-            st.plotly_chart(figure, width="stretch")
-            st.caption(
-                "One dot per state and disaster type. "
-                "Dots low and to the right got little coverage for their toll."
-            )
+            table["state_name"] = table["state"].map(dd.STATE_NAMES).fillna(table["state"])
+            table["gap"] = table["coverage_index"].map(gap_phrase)
 
-        st.dataframe(
-            table,
-            hide_index=True,
-            width="stretch",
-            column_config={
-                "share": st.column_config.NumberColumn("share", format="percent"),
-                "damage_usd": st.column_config.NumberColumn("damage", format="dollar"),
-                "articles_per_impact": st.column_config.NumberColumn(
-                    "articles per impact", format="%.1f"
-                ),
-                "impact": st.column_config.NumberColumn("impact", format="%.1f"),
-            },
-        )
+            metric_label = st.radio("Color states by", list(METRICS), horizontal=True, key="metric")
+            metric = METRICS[metric_label]
+            period = f"{start:%b} {start.day} to {end:%b} {end.day}, {end.year}"
+
+            # The map: one disaster type, states colored by the chosen measure.
+            hazard_name = hazard_label(hazard)
+            if metric == "coverage_index":
+                scored = table[table["coverage_index"].notna()]
+                headline(
+                    f"Coverage gap by state: {hazard_name}, {period}",
+                    "Each state's articles per unit of harm, compared with the typical disaster "
+                    "in these dates. Red is less coverage than typical, blue is more, and white "
+                    "states had no recorded deaths or damage. Hover a state for its numbers.",
+                )
+                map_rows = scored.assign(
+                    color=scored["coverage_index"].clip(0.1, 10).map(math.log10)
+                )
+                color, scale, range_color = "color", GAP_SCALE, (-1, 1)
+            else:
+                map_rows = table[table[metric].notna()].assign(
+                    color=lambda f: f[metric].astype(float)
+                )
+                color, scale, range_color = "color", BLUE_SCALE, None
+                headline(
+                    f"{metric_label} by state: {hazard_name}, {period}",
+                    "Articles counted"
+                    if metric == "articles"
+                    else "Disaster articles as a share of all of the state's news",
+                )
+
+            figure = px.choropleth(
+                map_rows,
+                locations="state",
+                locationmode="USA-states",
+                scope="usa",
+                color=color,
+                color_continuous_scale=scale,
+                range_color=range_color,
+                custom_data=["state_name", "gap", "articles", "deaths", "damage_usd", "share"],
+            )
+            figure.update_traces(
+                marker_line_color="white",
+                marker_line_width=1,
+                hovertemplate="<b>%{customdata[0]}</b><br>%{customdata[1]}<br>"
+                "%{customdata[2]:,.0f} articles · %{customdata[5]:.2%} of the state's news<br>"
+                "%{customdata[3]:,.0f} deaths · $%{customdata[4]:,.0f} damage<extra></extra>",
+            )
+            colorbar = {"thickness": 10, "len": 0.6, "outlinewidth": 0, "title": ""}
+            if metric == "coverage_index":
+                colorbar |= {"tickvals": list(GAP_TICKS), "ticktext": list(GAP_TICKS.values())}
+            elif metric == "share":
+                colorbar |= {"tickformat": ".1%"}
+            figure.update_layout(coloraxis_colorbar=colorbar)
+            figure.update_geos(
+                landcolor=NO_DATA, subunitcolor="#d4d3cc", showlakes=False, bgcolor="white"
+            )
+            style(figure, 460).update_layout(margin={"l": 0, "r": 0, "t": 0, "b": 0})
+            st.plotly_chart(figure, width="stretch", config=CHART_CONFIG)
+            if table["partial_days"].sum():
+                st.caption(
+                    "Some days are missing GKG files; those days count only the articles "
+                    "that arrived."
+                )
+
+            # Every disaster at once, ranked from least to most covered for its toll.
+            if not gaps.empty:
+                headline(
+                    f"Coverage gap for each disaster, {period}",
+                    "Each state and disaster type with recorded harm, against the typical ratio "
+                    f"of {gaps['typical'].iloc[0]:.0f} articles per death or $10 million of "
+                    "damage. Use the controls to narrow or reorder the list.",
+                )
+                types_column, order_column, count_column = st.columns(
+                    [3, 1.6, 1.6], vertical_alignment="bottom"
+                )
+                type_options = sorted(gaps["disaster_type"].unique())
+                picked_types = types_column.multiselect(
+                    "Disaster types",
+                    type_options,
+                    default=type_options,
+                    format_func=lambda value: hazard_label(value).capitalize(),
+                    key="ranked_types",
+                )
+                order = order_column.selectbox(
+                    "Order", ["Least coverage first", "Most coverage first"], key="ranked_order"
+                )
+                gaps = gaps[gaps["disaster_type"].isin(picked_types)]
+                shown = count_column.number_input(
+                    "Disasters shown",
+                    min_value=1,
+                    max_value=max(len(gaps), 1),
+                    value=max(min(len(gaps), 20), 1),
+                    key="ranked_count",
+                )
+                if gaps.empty:
+                    st.info("Pick at least one disaster type.")
+            if not gaps.empty:
+                ranked = gaps.sort_values(
+                    "coverage_index", ascending=order == "Least coverage first"
+                ).head(shown)
+                ranked = ranked.assign(
+                    label=ranked["state_name"] + " " + ranked["disaster_type"].map(hazard_label),
+                    gap=ranked["coverage_index"].map(gap_phrase),
+                )
+                index = ranked["coverage_index"].clip(lower=0.05)
+                colors = [RED if value < 1 else BLUE for value in index]
+                figure = go.Figure()
+                for label, value, line_color in zip(ranked["label"], index, colors, strict=True):
+                    figure.add_trace(
+                        go.Scatter(
+                            x=[1, value],
+                            y=[label, label],
+                            mode="lines",
+                            line={"color": line_color, "width": 2},
+                            hoverinfo="skip",
+                        )
+                    )
+                figure.add_trace(
+                    go.Scatter(
+                        x=index,
+                        y=ranked["label"],
+                        mode="markers",
+                        marker={
+                            "size": 10,
+                            "color": colors,
+                            "line": {"color": "white", "width": 2},
+                        },
+                        customdata=ranked[["gap", "articles", "deaths", "damage_usd"]],
+                        hovertemplate="<b>%{y}</b><br>%{customdata[0]}<br>%{customdata[1]:,.0f} "
+                        "articles · %{customdata[2]:,.0f} deaths · $%{customdata[3]:,.0f} damage"
+                        "<extra></extra>",
+                    )
+                )
+                figure.add_vline(x=1, line_color=MUTED, line_width=1)
+                style(figure, 60 + 32 * len(ranked))
+                figure.update_xaxes(
+                    type="log",
+                    tickvals=[0.1, 0.3, 1, 3, 10, 30, 100],
+                    ticktext=[
+                        "10× less",
+                        "3× less",
+                        "Typical",
+                        "3× more",
+                        "10× more",
+                        "30× more",
+                        "100× more",
+                    ],
+                    showgrid=True,
+                    gridcolor=RULE,
+                    griddash="dot",
+                )
+                figure.update_yaxes(autorange="reversed", showgrid=False, tickfont={"color": INK})
+                figure.update_layout(margin={"l": 0, "r": 10, "t": 24, "b": 0})
+                st.plotly_chart(figure, width="stretch", config=CHART_CONFIG)
+                if shown < len(gaps):
+                    st.caption(f"Showing {shown} of {len(gaps)} disasters.")
+
+                # The same comparison as a scatter, with the typical ratio drawn as a line.
+                headline(
+                    "Articles against harm",
+                    "Each dot is one state and disaster type. The dashed line is the typical "
+                    "ratio of articles to harm; dots below it got less coverage than typical. "
+                    "Drag to zoom, double-click to reset.",
+                )
+                label_points = st.toggle("Label every point", key="label_points")
+                typical = float(gaps["typical"].iloc[0])
+                span = [gaps["impact"].min() / 1.5, gaps["impact"].max() * 1.5]
+                points = gaps.assign(
+                    label=gaps["state_name"] + " " + gaps["disaster_type"].map(hazard_label),
+                    gap=gaps["coverage_index"].map(gap_phrase),
+                    color=[
+                        RED if value < 0.5 else BLUE if value > 2 else MUTED
+                        for value in gaps["coverage_index"]
+                    ],
+                    articles=gaps["articles"].astype(float).clip(lower=1),
+                )
+                figure = go.Figure(
+                    go.Scatter(
+                        x=span,
+                        y=[value * typical for value in span],
+                        mode="lines",
+                        line={"color": MUTED, "width": 1, "dash": "dash"},
+                        hoverinfo="skip",
+                    )
+                )
+                figure.add_trace(
+                    go.Scatter(
+                        x=points["impact"],
+                        y=points["articles"],
+                        mode="markers",
+                        marker={
+                            "size": 11,
+                            "color": points["color"],
+                            "line": {"color": "white", "width": 2},
+                        },
+                        customdata=points[["label", "gap", "deaths", "damage_usd"]],
+                        hovertemplate="<b>%{customdata[0]}</b><br>%{customdata[1]}<br>"
+                        "%{y:,.0f} articles · %{customdata[2]:,.0f} deaths · "
+                        "$%{customdata[3]:,.0f} damage<extra></extra>",
+                    )
+                )
+                for _, row in points.iterrows() if label_points else []:
+                    figure.add_annotation(
+                        x=math.log10(row["impact"]), y=math.log10(row["articles"]),
+                        text=row["label"], showarrow=False, yshift=14,
+                        font={"size": 12, "color": INK},
+                    )  # fmt: skip
+                figure.add_annotation(
+                    x=math.log10(span[1]), y=math.log10(span[1] * typical), text="Typical",
+                    showarrow=False, xanchor="right", yshift=10, font={"color": MUTED, "size": 12},
+                )  # fmt: skip
+                style(figure, 440)
+                figure.update_xaxes(
+                    type="log", dtick=1, title="Harm (deaths + $10 million damage units)"
+                )
+                figure.update_yaxes(type="log", dtick=1, tickformat=",", title="Articles")
+                st.plotly_chart(figure, width="stretch", config=CHART_CONFIG)
+
+            source("Harm counts one death or $10 million of property and crop damage as one unit.")
+            with st.expander("See the data"):
+                st.dataframe(
+                    table[
+                        ["state_name", "articles", "share", "deaths", "damage_usd", "noaa_events",
+                         "coverage_index", "partial_days"]
+                    ],
+                    hide_index=True,
+                    width="stretch",
+                    column_config={
+                        "state_name": "State",
+                        "articles": st.column_config.NumberColumn("Articles", format="%d"),
+                        "share": st.column_config.NumberColumn("Share of news", format="percent"),
+                        "deaths": st.column_config.NumberColumn("Deaths", format="%d"),
+                        "damage_usd": st.column_config.NumberColumn("Damage", format="dollar"),
+                        "noaa_events": st.column_config.NumberColumn("NOAA events", format="%d"),
+                        "coverage_index": st.column_config.NumberColumn(
+                            "Coverage vs. typical", format="%.2f×"
+                        ),
+                        "partial_days": st.column_config.NumberColumn("Partial days", format="%d"),
+                    },
+                )  # fmt: skip
 
 with timeline_tab:
-    followup = load_followup(start, end + timedelta(days=FOLLOWUP_DAYS)) if bounds else []
+    followup = load_followup(bounds[0], bounds[1] + timedelta(days=FOLLOWUP_DAYS)) if bounds else []
     choices = dd.onsets(followup)
-    if start is not None:
-        choices = choices[choices["event_start_date"].between(start, end)]
+    if bounds is not None:
+        choices = choices[choices["event_start_date"].between(*bounds)]
     if choices.empty:
-        st.info("No disaster onsets in this date range.")
+        st.info("No disaster onsets in the loaded data.")
     else:
-        left, middle, right = st.columns(3)
-        state = left.selectbox("State", sorted(choices["state"].unique()))
-        choices = choices[choices["state"] == state]
-        timeline_hazard = middle.selectbox(
-            "Disaster type", sorted(choices["disaster_type"].unique()), format_func=hazard_label
-        )
-        choices = choices[choices["disaster_type"] == timeline_hazard]
-        onset = right.selectbox("Onset", choices["event_start_date"].tolist())
+        with st.expander("Filters", expanded=True):
+            state_column, hazard_column, onset_column, options_column = st.columns(
+                [1.3, 1.3, 1.1, 2.1], vertical_alignment="bottom"
+            )
+            state = state_column.selectbox(
+                "State",
+                sorted(choices["state"].unique()),
+                format_func=lambda value: dd.STATE_NAMES.get(value, value),
+                key="timeline_state",
+            )
+            choices = choices[choices["state"] == state]
+            timeline_hazard = hazard_column.selectbox(
+                "Disaster type",
+                sorted(choices["disaster_type"].unique()),
+                format_func=lambda value: hazard_label(value).capitalize(),
+                key="timeline_hazard",
+            )
+            choices = choices[choices["disaster_type"] == timeline_hazard]
+            onset = onset_column.selectbox(
+                "Onset", choices["event_start_date"].tolist(), key="timeline_onset"
+            )
+            as_share = options_column.toggle("Share of the state's news", key="as_share")
+            timeline_confidence = options_column.toggle(
+                "High-confidence articles only",
+                disabled=not dd.has_high_confidence(followup),
+                key="timeline_confidence",
+            )
 
         curve = dd.followup_curve(
-            followup, state, timeline_hazard, onset, high_confidence=high_confidence
+            followup, state, timeline_hazard, onset, high_confidence=timeline_confidence
         )
-        as_share = st.toggle("Show as share of the state's news")
-        figure = px.line(
-            curve,
-            x="coverage_lag_days",
-            y="share" if as_share else "articles",
-            markers=True,
-            hover_data={"coverage_date": True},
-            labels={
-                "coverage_lag_days": "Days after NOAA onset",
-                "articles": "Articles",
-                "share": "Share of the state's news",
-            },
-        )
-        if as_share:
-            figure.update_yaxes(tickformat=".1%")
-        figure.add_vline(x=0, line_dash="dash", annotation_text="NOAA onset")
-        figure.update_layout(height=420, margin={"t": 30})
-        st.plotly_chart(figure, width="stretch")
+        measure = "share" if as_share else "articles"
+        state_name = dd.STATE_NAMES.get(state, state)
+        valid = curve[curve[measure].notna()]
+        if valid.empty:
+            headline(f"No coverage recorded after the {state_name} {hazard_label(timeline_hazard)}")
+        else:
+            peak = valid.loc[valid[measure].idxmax()]
+            headline(
+                f"Coverage after onset: {state_name} {hazard_label(timeline_hazard)}",
+                f"{'Share of the state’s news' if as_share else 'Articles'} each day after NOAA "
+                f"recorded the onset on {onset:%B} {onset.day}, {onset.year}. Hover a day for "
+                "its count; drag to zoom.",
+            )
+            figure = go.Figure(
+                go.Scatter(
+                    x=curve["coverage_lag_days"],
+                    y=curve[measure],
+                    mode="lines+markers",
+                    line={"color": BLUE, "width": 2},
+                    marker={"size": 8, "color": BLUE, "line": {"color": "white", "width": 2}},
+                    fill="tozeroy",
+                    fillcolor="rgba(42, 120, 214, 0.08)",
+                    customdata=curve[["coverage_date"]],
+                    hovertemplate="Day %{x} (%{customdata[0]|%b %d})<br>"
+                    + ("%{y:.2%}" if as_share else "%{y:,.0f} articles")
+                    + "<extra></extra>",
+                )
+            )
+            figure.add_vline(x=0, line_color=MUTED, line_width=1, line_dash="dot")
+            figure.add_annotation(
+                x=0, y=0.02, yref="paper", text="NOAA onset", showarrow=False, xanchor="left",
+                yanchor="bottom", xshift=4, font={"color": MUTED, "size": 12},
+            )  # fmt: skip
+            figure.add_annotation(
+                x=peak["coverage_lag_days"], y=peak[measure],
+                text=f"{peak[measure]:.1%}" if as_share else f"{peak[measure]:,.0f}",
+                showarrow=False, yshift=16, font={"color": INK, "size": 13},
+            )  # fmt: skip
+            style(figure, 400)
+            figure.update_xaxes(
+                title="Days after onset", dtick=2, range=[-0.5, FOLLOWUP_DAYS + 0.5]
+            )
+            figure.update_yaxes(tickformat=".1%" if as_share else ",", rangemode="tozero")
+            st.plotly_chart(figure, width="stretch", config=CHART_CONFIG)
 
         impact = dd.onset_impact(followup, state, timeline_hazard, onset)
         if impact:
-            deaths = "unknown" if pd.isna(impact["deaths"]) else f"{impact['deaths']:,.0f}"
-            st.caption(
-                f"NOAA recorded {impact['noaa_events']:,.0f} events starting {onset}: "
-                f"{deaths} deaths and ${impact['damage_usd']:,.0f} in damage. "
-                "Gaps in the line are days with no coverage row."
+            deaths = (
+                "an unknown number of" if pd.isna(impact["deaths"]) else f"{impact['deaths']:,.0f}"
+            )
+            source(
+                f"NOAA recorded {impact['noaa_events']:,.0f} events, {deaths} deaths and "
+                f"{money(impact['damage_usd'])} in damage. Gaps are days with no coverage row."
             )
 
 
@@ -254,48 +592,154 @@ def live_panel() -> None:
         return
 
     window_end = latest["window_end"].iloc[0]
-    st.metric("Latest 15-minute window", f"{window_end:%Y-%m-%d %H:%M} UTC")
-    left, right = st.columns(2)
+    headline(
+        "Latest 15-minute window",
+        f"Disaster articles in the 15 minutes ending {window_end:%H:%M} UTC on "
+        f"{window_end:%B} {window_end.day}. Updates every minute.",
+    )
+    left, right = st.columns(2, gap="large")
     top = latest.head(10).assign(
-        label=lambda frame: frame["state"] + " " + frame["disaster_type"].map(hazard_label)
+        label=lambda frame: (
+            frame["state"].map(dd.STATE_NAMES).fillna(frame["state"])
+            + " "
+            + frame["disaster_type"].map(hazard_label)
+        ),
+        articles=lambda frame: frame["articles"].astype(float),
     )
-    figure = px.bar(
-        top.astype({"articles": float}),
-        x="articles",
-        y="label",
-        orientation="h",
-        labels={"articles": "Articles in the latest window", "label": ""},
+    figure = go.Figure(
+        go.Bar(
+            x=top["articles"],
+            y=top["label"],
+            orientation="h",
+            marker={"color": BLUE, "cornerradius": 4},
+            text=top["articles"].map("{:,.0f}".format),
+            textposition="outside",
+            textfont={"color": INK},
+            hovertemplate="<b>%{y}</b><br>%{x:,.0f} articles<extra></extra>",
+            cliponaxis=False,
+        )
     )
-    figure.update_layout(height=360, margin={"t": 10}, yaxis={"autorange": "reversed"})
-    left.plotly_chart(figure, width="stretch")
-    figure = px.line(
-        series.astype({"articles": float}),
-        x="window_start",
-        y="articles",
-        labels={"window_start": "", "articles": "Disaster articles per window"},
-    )
-    figure.update_layout(height=360, margin={"t": 10})
-    right.plotly_chart(figure, width="stretch")
+    style(figure, 360)
+    figure.update_yaxes(autorange="reversed", showgrid=False, tickfont={"color": INK})
+    figure.update_xaxes(showticklabels=False)
+    with left:
+        st.markdown("**Top stories in the latest window**")
+        st.plotly_chart(figure, width="stretch", config=CHART_CONFIG)
 
-    st.subheader("Model check")
+    figure = go.Figure(
+        go.Scatter(
+            x=series["window_start"],
+            y=series["articles"].astype(float),
+            mode="lines",
+            line={"color": BLUE, "width": 2},
+            hovertemplate="%{x|%H:%M} UTC<br>%{y:,.0f} articles<extra></extra>",
+        )
+    )
+    style(figure, 360)
+    figure.update_yaxes(rangemode="tozero")
+    with right:
+        st.markdown("**All disaster articles, every 15 minutes**")
+        st.plotly_chart(figure, width="stretch", config=CHART_CONFIG)
+
+    headline("Model check")
     scores = dd.live_scores(load_scores(today - timedelta(days=1), today))
     if scores.empty:
-        st.caption("No model scores yet. The coverage model (bundle 5) will fill this in.")
+        st.markdown(
+            '<p class="dek">No model scores yet. Once the coverage model (bundle 5) runs, this '
+            "compares today's coverage with what it predicted.</p>",
+            unsafe_allow_html=True,
+        )
     else:
-        st.caption(
-            "Observed articles today divided by what the model expected. "
-            "Below 1 means less coverage than predicted."
+        st.markdown(
+            '<p class="dek">Today\'s articles divided by what the model predicted from each '
+            "disaster's toll. Below 1 means less coverage than expected.</p>",
+            unsafe_allow_html=True,
         )
         st.dataframe(
-            scores,
+            scores.assign(state=scores["state"].map(dd.STATE_NAMES).fillna(scores["state"])),
             hide_index=True,
             width="stretch",
             column_config={
-                "predicted": st.column_config.NumberColumn(format="%.0f"),
-                "ratio": st.column_config.NumberColumn("observed / predicted", format="%.2f"),
+                "state": "State",
+                "disaster_type": "Disaster type",
+                "coverage_date": "Date",
+                "predicted": st.column_config.NumberColumn("Predicted", format="%.0f"),
+                "observed": st.column_config.NumberColumn("Observed", format="%d"),
+                "ratio": st.column_config.NumberColumn("Observed ÷ predicted", format="%.2f"),
             },
         )
+    source("Live counts come from the streaming job over GDELT's 15-minute updates.")
 
 
 with live_tab:
     live_panel()
+
+# Curated findings, written up once the real batch run is loaded. Each entry renders as a
+# headline, a short paragraph and an optional note, newest first, e.g.
+# {"title": "...", "body": "...", "note": "Data: Jul 2025 run, state level."}
+FINDINGS: list[dict[str, str]] = []
+
+with findings_tab:
+    headline(
+        "Findings",
+        "What the team concluded from the real data. The other tabs are for exploring; "
+        "this one is for what we found.",
+    )
+    if not FINDINGS:
+        st.info(
+            "No findings yet. They'll be added here once the full batch run is loaded "
+            "(add entries to FINDINGS in dashboard/app.py)."
+        )
+    for finding in FINDINGS:
+        headline(finding["title"], finding["body"])
+        if finding.get("note"):
+            source(finding["note"])
+
+GLOSSARY = {
+    "Article": "One news story in GDELT's Global Knowledge Graph (GKG), counted once per URL. "
+    "An article counts toward a disaster type when GDELT tags it with a matching "
+    "NATURAL_DISASTER theme and places it in the state.",
+    "Baseline (the state's news)": "Every GDELT article located in the state that day, about "
+    "anything. It sets the scale, so a big state's flood coverage isn't compared to a small "
+    "state's on raw counts.",
+    "Share of the state's news": "Disaster articles divided by the baseline: the fraction of "
+    "the state's coverage that was about this disaster type.",
+    "NOAA event": "A record in NOAA's Storm Events Database: a flood, tornado, heat wave and so "
+    "on, with the deaths, injuries and property and crop damage NOAA attributes to it. "
+    "Marine zones and territories are left out of state totals.",
+    "Harm": "One death or $10 million of property and crop damage counts as one unit. $10 "
+    "million is close to what US agencies use as the value of a statistical life, so neither "
+    "deaths nor dollars swamp the other.",
+    "Coverage gap": "A disaster's articles per unit of harm, divided by the same ratio for the "
+    "typical disaster (the median) in the selected dates. 1× is typical; “5× less” means a "
+    "fifth of the coverage a typical disaster with the same toll got.",
+    "Typical": "The median articles-per-harm ratio across every state and disaster type with "
+    "recorded harm in the selected dates. It moves when you change the dates.",
+    "Onset": "The first day NOAA recorded a disaster of that type in the state. The timeline "
+    f"follows coverage for {FOLLOWUP_DAYS} days after it.",
+    "Partial day": "A day when some of GDELT's 96 quarter-hour files never arrived. Those days "
+    "count only the articles that did arrive, so they run low.",
+    "High-confidence articles": "Articles whose disaster tag scored 0.6 or more in the tag "
+    "audit, which drops tags that are mostly noise (the audit found ICE mostly tags "
+    "non-disaster stories). "
+    "Available once tag-confidence scores are loaded.",
+    "Live window": "A 15-minute slice of GDELT's real-time feed, counted by the streaming job "
+    "as articles arrive.",
+    "Observed ÷ predicted": "Today's live articles divided by what the coverage model expected "
+    "for that disaster. Below 1 means the news is covering it less than its toll suggests.",
+    "State vs. county": "All figures here are state totals. County rows exist in the database "
+    "but are never added to them, since each state total already includes its counties.",
+}
+
+with glossary_tab:
+    headline("Glossary", "What the numbers on this dashboard mean and where they come from.")
+    st.markdown(
+        '<dl class="glossary">'
+        + "".join(f"<dt>{term}</dt><dd>{meaning}</dd>" for term, meaning in GLOSSARY.items())
+        + "</dl>",
+        unsafe_allow_html=True,
+    )
+    source(
+        "GDELT GKG codebook: data.gdeltproject.org/documentation. "
+        "NOAA Storm Events: ncei.noaa.gov/stormevents."
+    )

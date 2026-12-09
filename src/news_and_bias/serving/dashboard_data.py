@@ -9,8 +9,24 @@ import pandas as pd
 
 from news_and_bias.config import FOLLOWUP_DAYS
 
-# A death and $1M of property + crop damage each count as one unit of NOAA impact.
-DAMAGE_PER_IMPACT_USD = 1_000_000
+# One unit of NOAA impact is one death or $10M of property + crop damage, roughly what US
+# agencies value a statistical life at, so neither deaths nor dollars swamp the other.
+DAMAGE_PER_IMPACT_USD = 10_000_000
+
+STATE_NAMES = {
+    "AL": "Alabama", "AK": "Alaska", "AZ": "Arizona", "AR": "Arkansas", "CA": "California",
+    "CO": "Colorado", "CT": "Connecticut", "DE": "Delaware", "DC": "District of Columbia",
+    "FL": "Florida", "GA": "Georgia", "HI": "Hawaii", "ID": "Idaho", "IL": "Illinois",
+    "IN": "Indiana", "IA": "Iowa", "KS": "Kansas", "KY": "Kentucky", "LA": "Louisiana",
+    "ME": "Maine", "MD": "Maryland", "MA": "Massachusetts", "MI": "Michigan", "MN": "Minnesota",
+    "MS": "Mississippi", "MO": "Missouri", "MT": "Montana", "NE": "Nebraska", "NV": "Nevada",
+    "NH": "New Hampshire", "NJ": "New Jersey", "NM": "New Mexico", "NY": "New York",
+    "NC": "North Carolina", "ND": "North Dakota", "OH": "Ohio", "OK": "Oklahoma",
+    "OR": "Oregon", "PA": "Pennsylvania", "RI": "Rhode Island", "SC": "South Carolina",
+    "SD": "South Dakota", "TN": "Tennessee", "TX": "Texas", "UT": "Utah", "VT": "Vermont",
+    "VA": "Virginia", "WA": "Washington", "WV": "West Virginia", "WI": "Wisconsin",
+    "WY": "Wyoming",
+}  # fmt: skip
 
 GAP_COLUMNS = [
     "state",
@@ -108,6 +124,36 @@ def state_gap_table(
     )
     table["articles_per_impact"] = table["articles"] / table["impact"].where(table["impact"] > 0)
     return table[GAP_COLUMNS].sort_values("state", ignore_index=True)
+
+
+def coverage_gaps(
+    daily_rows: Iterable[Mapping[str, Any]], *, high_confidence: bool = False
+) -> pd.DataFrame:
+    """Every state and hazard with NOAA impact, scored against the typical disaster in range.
+
+    coverage_index is articles per unit of impact divided by the median of that ratio across
+    all state-hazard pairs: 1 is typical, 0.1 is ten times less coverage than typical.
+    """
+    rows = list(daily_rows)
+    frames = [
+        state_gap_table(rows, hazard, high_confidence=high_confidence).assign(disaster_type=hazard)
+        for hazard in hazards(rows)
+    ]
+    columns = [*GAP_COLUMNS, "disaster_type", "state_name", "typical", "coverage_index"]
+    frames = [frame for frame in frames if not frame.empty]
+    if not frames:
+        return pd.DataFrame(columns=columns)
+    gaps = pd.concat(frames, ignore_index=True)
+    gaps = gaps[(gaps["impact"] > 0) & gaps["articles"].notna()].copy()
+    if gaps.empty:
+        return pd.DataFrame(columns=columns)
+    gaps["state_name"] = gaps["state"].map(STATE_NAMES).fillna(gaps["state"])
+    typical = float(gaps["articles_per_impact"].median())
+    gaps["typical"] = typical
+    gaps["coverage_index"] = (
+        gaps["articles_per_impact"].astype(float) / typical if typical > 0 else float("nan")
+    )
+    return gaps[columns].sort_values("coverage_index", ignore_index=True)
 
 
 def onsets(followup_rows: Iterable[Mapping[str, Any]]) -> pd.DataFrame:

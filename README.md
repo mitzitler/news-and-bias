@@ -188,13 +188,20 @@ against Postgres 16; without `POSTGRES_TEST_DSN`, only the database tests are sk
 
 ## Dashboard
 
-A Streamlit app (`dashboard/app.py`) that reads only from the serving tables. It has three tabs:
+A Streamlit app (`dashboard/app.py`) that reads only from the serving tables. Each tab has a
+collapsible filter bar, and every chart has hover details and zoom. The tabs are:
 
-- **Coverage gap:** a US map of one disaster type's coverage by state (articles, share of the state's
-  news, or articles per unit of NOAA impact), a scatter of coverage against NOAA deaths and damage for
-  every disaster type, and the table behind them.
+- **Coverage gap:** a US map of one disaster type by state, colored by coverage gap (articles per
+  unit of harm against the typical disaster in the chosen dates), articles, or share of the state's
+  news. Below it are every disaster ranked by coverage gap, a scatter of articles against harm, and
+  the table behind them.
 - **Disaster timeline:** articles on each day 0–14 after one NOAA onset, from `historical_followup`.
 - **Live:** the newest 15-minute stream windows from `live_coverage`, and model scores once they exist.
+- **Findings:** empty until the team writes up conclusions from the real data (the `FINDINGS` list in
+  `dashboard/app.py`).
+- **Glossary:** what each measure means and where it comes from.
+
+The look (Source Serif 4 headlines, Libre Franklin text) is set in `.streamlit/config.toml`.
 
 To try it before real data is loaded, fill a local Postgres with synthetic rows:
 

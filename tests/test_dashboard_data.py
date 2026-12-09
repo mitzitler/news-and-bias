@@ -32,7 +32,7 @@ def daily(state="TX", day=DAY, hazard="flood", **values):
 
 def test_state_gap_table_sums_state_rows_and_ignores_counties():
     rows = [
-        daily(noaa_event_count=2, deaths=3, property_damage_usd=Decimal("2000000.00")),
+        daily(noaa_event_count=2, deaths=3, property_damage_usd=Decimal("20000000.00")),
         daily(day=DAY + timedelta(days=1)),
         daily(county_fips="48265", county_name="Kerr", article_count=500),
         daily(state="NY", hazard="heat", article_count=99),
@@ -44,7 +44,7 @@ def test_state_gap_table_sums_state_rows_and_ignores_counties():
     assert tx["baseline"] == 2000
     assert tx["share"] == 0.01
     assert tx["deaths"] == 3
-    # Three deaths plus $2M of damage is five units of impact.
+    # Three deaths plus $20M of damage is five units of impact.
     assert tx["impact"] == 5
     assert tx["articles_per_impact"] == 4
 
@@ -79,6 +79,22 @@ def test_high_confidence_counts_replace_all_tag_counts():
     assert dd.has_high_confidence(rows)
     assert not dd.has_high_confidence([daily()])
     assert dd.state_gap_table(rows, "flood", high_confidence=True).iloc[0]["articles"] == 4
+
+
+def test_coverage_gaps_compare_each_disaster_with_the_median():
+    rows = [
+        # 10, 100 and 1000 articles per unit of harm: the median is 100.
+        daily(state="AZ", hazard="heat", article_count=40, deaths=4),
+        daily(state="TX", article_count=500, deaths=5),
+        daily(state="NY", article_count=1000, property_damage_usd=Decimal("10000000.00")),
+        daily(state="CA", hazard="heat", article_count=900),  # no harm, so no gap
+    ]
+    gaps = dd.coverage_gaps(rows)
+    assert gaps["state"].tolist() == ["AZ", "TX", "NY"]
+    assert gaps["state_name"].tolist() == ["Arizona", "Texas", "New York"]
+    assert gaps["typical"].iloc[0] == 100
+    assert gaps["coverage_index"].tolist() == [0.1, 1.0, 10.0]
+    assert dd.coverage_gaps([daily()]).empty
 
 
 def test_empty_inputs_give_empty_frames():

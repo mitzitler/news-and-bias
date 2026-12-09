@@ -1,0 +1,17 @@
+# Editorial look for the dashboard: serif headlines, clean sans body, white page, thin rules.
+[theme]
+base = "light"
+primaryColor = "#0b0b0b"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f7f7f5"
+textColor = "#121212"
+linkColor = "#326891"
+borderColor = "#e1e0d9"
+showWidgetBorder = true
+baseRadius = "small"
+font = "Libre Franklin:https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@300..700&display=swap"
+headingFont = "Source Serif 4:https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,400..700&display=swap"
+chartCategoricalColors = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"]
+
+[client]
+toolbarMode = "minimal"

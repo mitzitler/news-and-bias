@@ -58,12 +58,19 @@ def test_dashboard_renders_seeded_data(monkeypatch, seed):
     app = AppTest.from_file(APP, default_timeout=60).run()
     assert not app.exception
     assert not app.error
-    assert [tab.label for tab in app.tabs] == ["Coverage gap", "Disaster timeline", "Live"]
-    assert not app.info
-    assert app.metric[0].label == "Latest 15-minute window"
+    assert [tab.label for tab in app.tabs] == [
+        "Coverage gap",
+        "Disaster timeline",
+        "Live",
+        "Findings",
+        "Glossary",
+    ]
+    # With data loaded, the only notice left is the empty Findings tab.
+    assert [info.value.startswith("No findings yet") for info in app.info] == [True]
+    assert any("Latest 15-minute window" in block.value for block in app.markdown)
     # Texas county rows must not inflate the state total in the table.
     table = app.dataframe[0].value
-    tx = table[table["state"] == "TX"].iloc[0]
+    tx = table[table["state_name"] == "Texas"].iloc[0]
     tx_state_rows = [
         r
         for r in daily
@@ -81,7 +88,6 @@ def test_dashboard_explains_empty_tables(monkeypatch):
     assert not app.exception
     messages = " ".join(info.value for info in app.info)
     assert "No historical data yet" in messages
-    assert "No coverage rows" in messages
     assert "No disaster onsets" in messages
     assert "No live windows" in messages
 
