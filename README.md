@@ -71,7 +71,10 @@ their articles still contribute to the state totals. City names are not used as 
 `clean/gdelt_county_baseline` counts all distinct URLs mentioning each county per UTC day.
 Rerun `make clean-data` when upgrading old clean files to this schema.
 
-The join writes two Parquet tables under `curated/disaster_coverage/2025-07-05_2025-07-05/`.
+The join writes two Parquet tables into a new immutable run directory under
+`curated/disaster_coverage/2025-07-05_2025-07-05/run-<id>/` and prints its exact path.
+Each table combines state and county rows before a single write. An interrupted run cannot
+overwrite a previous run; the loader requires both tables' Spark `_SUCCESS` markers.
 
 - `daily` has a row per state, optional county, UTC date, and `disaster_type` when either a NOAA event begins or GDELT
   records disaster coverage. `within_noaa_window` indicates whether a NOAA event of the same
@@ -96,7 +99,8 @@ The join writes two Parquet tables under `curated/disaster_coverage/2025-07-05_2
 Both tables contain **two separate geographic views**. A non-null `county_fips` means an exact
 county-code join, using only NOAA C records and articles mentioning that county. Null `county_fips`
 means the all-article/all-event state aggregate, the fallback for missing county information and
-NOAA forecast zones/marine records within the supported states. County names come from NOAA when
+NOAA forecast zones within the supported states. Marine records remain in clean data but are
+excluded from land-based state and county aggregates. County names come from NOAA when
 available; the numeric code remains the key. County rows without a NOAA match are retained too.
 
 Never add county rows to state totals: they overlap. Choose one geographic view. A state-only
@@ -104,26 +108,38 @@ article is not copied into every county, and a zero county count means no matchi
 articles in the observed files, not proof that a disaster was unreported. Automated geocoding and
 disaster tags can be wrong; the original tags are retained for the separate confidence-scoring work.
 
-### Postgres handoff (requires Bundle 1 / PR #5)
+### Postgres handoff
 
-After the serving schema and connection helpers are available, initialize a local database and load
+Initialize the serving schema (including the geography views) and load
 the **complete** selected date range, not a filtered subset:
 
 ```bash
 make postgres-init
-make load-batch ARGS="--input data/curated/disaster_coverage/2025-07-05_2025-07-05 --start 2025-07-05 --end 2025-07-05"
+make load-batch ARGS="--input <printed-run-directory> --start 2025-07-05 --end 2025-07-05"
 ```
 
 The Parquet files use the exact stored column names from Bundle 1, including lowercase
 `disaster_type`, `coverage_lag_days`, `within_noaa_window`, and `noaa_event_types`.
-`load-batch` uses the shared connection helper and column contract, streams Spark partitions to
-Postgres COPY, and replaces both tables in one transaction. Daily rows are replaced by coverage
+`load-batch` calls the shared `serving.postgres load-historical` command with `--require-range`,
+requiring both `--start` and `--end` before starting Spark. This ensures empty days at the edges
+of a rerun still replace stale rows. Direct `load-historical` calls may omit both bounds for
+ad-hoc loads, but then only the range present in the data is replaced. The shared loader streams
+rows in batches and replaces both tables in one transaction. Daily rows are replaced by coverage
 date; follow-ups by **event-start date**, preserving other onsets whose follow-up windows overlap.
 Explicit date bounds also remove stale rows when the new result is empty. A failed second table
 rolls back both writes. This loader only replaces historical tables, never live counts or scores.
 
-Run `POSTGRES_TEST_DSN=<isolated-test-dsn> uv run pytest tests/test_batch_load.py -q` with Bundle 1
-present to check county round-trips, replay, rollback, empty reloads, and overlapping cohorts.
+For SQL analysis, use `historical_daily_state`, `historical_daily_county`,
+`historical_followup_state`, or `historical_followup_county`. These views expose an explicit
+`geography_level`; the underlying tables contain overlapping geographic totals and must not be
+summed without a geography filter.
+
+Run `POSTGRES_TEST_DSN=<isolated-test-dsn> uv run pytest tests/test_batch_load.py -q` to check
+county round-trips, replay, rollback, incomplete outputs, empty reloads, and overlapping cohorts.
+Unsupported NOAA states are recorded in `noaa_quality` with the original event ID and state.
+The hazard crosswalk now includes CYCLONE, ERUPTION, TREMOR, and NOAA Volcanic Ashfall
+(also accepting Volcanic Ash). Rerun
+cleaning, joining, and loading to apply these corrections to existing data.
 
 ### Verified sample (December 6)
 
@@ -134,8 +150,8 @@ groups have 15 follow-up days. These are different views and repeated cohorts, n
 counts of unique news articles or disasters.
 
 Tested together with Bundle 1 commit `734ad7c` in an isolated worktree and local PostgreSQL 16:
-39 tests passed. This branch alone passes 15 tests and skips the database integration module
-until Bundle 1 is present. Both real-data loads produced exactly 2,413 daily and 885 follow-up
+39 tests passed. This sample predates the marine exclusions and crosswalk additions above.
+Both real-data loads produced exactly 2,413 daily and 885 follow-up
 database rows, with no duplicates after replay. The existing Texas flood state counts remained
 3,882 disaster articles out of 6,027 total URLs on July 5. This verifies the 15-day sample, not
 a full-year scale run; tag-confidence scoring and the scale study are separate bundles.
@@ -150,7 +166,7 @@ After `make join`, load both `daily/` and `followup/` Parquet directories atomic
 ```bash
 docker compose up -d --wait postgres
 make postgres-init
-make load-historical ARGS="--input data/curated/disaster_coverage/2025-07-05_2025-07-06"
+make load-historical ARGS="--input <printed-run-directory> --start 2025-07-05 --end 2025-07-06"
 ```
 
 Set `POSTGRES_URL` in `.env` for another database. Loading replaces `historical_daily` by `coverage_date` and `historical_followup` by `event_start_date` in one transaction (preserving overlapping earlier event cohorts; pass `--start`/`--end` for explicit range replacement including empty datasets). The writer preserves missing counts as null and streams rows in batches. Batch, streaming, and dashboard callers share the snake_case functions documented in [the serving contract](docs/postgres_contract.md). All four tables support optional five-digit county FIPS codes. Reads default to state rows and do not silently truncate; a county filter selects county rows.

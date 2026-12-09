@@ -55,11 +55,23 @@ Loaders do **not** rename, default, or silently drop unknown columns. Callers (i
 
 All four uniqueness constraints include `county_fips` with `NULLS NOT DISTINCT`, keeping repeated state-level writes idempotent while isolating county rows in the same state.
 
+For direct SQL analysis, use `historical_daily_state`, `historical_daily_county`,
+`historical_followup_state`, and `historical_followup_county`. Each view filters its geographic
+level and adds `geography_level` (`state` or `county`). The base tables still contain overlapping
+state and county totals; do not sum them together. Rerun `make postgres-init` to add these views
+to an existing database.
+
 ## Batch handoff
+
+Use `make load-batch` for full batch reruns: it passes `--require-range` to the shared loader,
+which requires both `--start` and `--end` before starting Spark. This clears stale rows on dates
+that no longer appear in the output, including empty boundary days. Direct `load-historical`
+calls still support inferred ranges for ad-hoc loads; inference cannot clear dates absent from
+the new data.
 
 ```bash
 make postgres-init
-make load-historical ARGS="--input data/curated/disaster_coverage/2025-07-05_2025-07-06 --start 2025-07-05 --end 2025-07-06 --batch-size 1000"
+make load-historical ARGS="--input <printed-run-directory> --start 2025-07-05 --end 2025-07-06 --batch-size 1000"
 ```
 
 `load-historical` streams both `<input>/daily` and `<input>/followup` via `toLocalIterator()` inside **one single transaction** (with `--start`/`--end` optional, defaulting to inferred bounds). For `historical_daily`, `replace_historical_daily` deletes existing rows within the `coverage_date` range before inserting replacements; for `historical_followup`, `replace_historical_followup` deletes by `event_start_date` instead of `coverage_date` so follow-up windows from earlier event cohorts remain intact. If either table fails, the whole transaction rolls back.

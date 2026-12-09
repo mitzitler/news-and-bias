@@ -555,6 +555,12 @@ def load_historical_parquet(
     if start_date is not None and start_date > end_date:
         raise ValueError("start_date must be on or before end_date")
 
+    for path in (daily_path, followup_path):
+        marker = spark._jvm.org.apache.hadoop.fs.Path(f"{path.rstrip('/')}/_SUCCESS")
+        filesystem = marker.getFileSystem(spark._jsc.hadoopConfiguration())
+        if not filesystem.exists(marker):
+            raise ValueError(f"Incomplete Parquet output (missing _SUCCESS): {path}")
+
     daily_df = spark.read.parquet(daily_path)
     followup_df = spark.read.parquet(followup_path)
     unknown_daily = sorted(set(daily_df.columns) - set(HISTORICAL_DAILY_COLUMNS))
@@ -612,6 +618,11 @@ def main() -> None:
     )
     load_parser.add_argument("--start", dest="start_date", type=date.fromisoformat)
     load_parser.add_argument("--end", dest="end_date", type=date.fromisoformat)
+    load_parser.add_argument(
+        "--require-range",
+        action="store_true",
+        help="Require --start and --end for complete batch replacements, including empty dates",
+    )
     load_parser.add_argument("--batch-size", dest="batch_size", type=int, default=1000)
     args = parser.parse_args()
 
@@ -623,6 +634,8 @@ def main() -> None:
 
     if args.batch_size < 1:
         parser.error("--batch-size must be positive")
+    if args.require_range and (args.start_date is None or args.end_date is None):
+        parser.error("--require-range requires both --start and --end")
     if (args.start_date is None) != (args.end_date is None):
         parser.error("Provide both --start and --end, or omit both")
     if args.start_date is not None and args.start_date > args.end_date:

@@ -33,6 +33,7 @@ def test_county_fields_survive_cleaning_and_parquet(tmp_path, monkeypatch):
                 {**base, "EVENT_ID": "4", "CZ_FIPS": "unknown"},
                 {**base, "EVENT_ID": "5", "BEGIN_DATE_TIME": "invalid"},
                 {**base, "EVENT_ID": "6", "CZ_TYPE": "?"},
+                {**base, "EVENT_ID": "7", "STATE": "UNKNOWN"},
             ]
         )
     spark = (
@@ -45,7 +46,7 @@ def test_county_fields_survive_cleaning_and_parquet(tmp_path, monkeypatch):
         destination = str(tmp_path / "clean")
         clean_noaa(spark, [str(source)]).write.parquet(destination)
         rows = {row.input_event_id: row for row in spark.read.parquet(destination).collect()}
-        assert len(rows) == 6
+        assert len(rows) == 7
         county = rows["1"]
         assert (county.state_fips, county.cz_fips, county.county_fips) == ("01", "003", "01003")
         assert county.cz_name == "BALDWIN"
@@ -61,5 +62,7 @@ def test_county_fields_survive_cleaning_and_parquet(tmp_path, monkeypatch):
         assert rows["5"].quality_issues
         assert rows["6"].county_fips is None
         assert rows["6"].quality_issues == ["Missing or invalid CZ_TYPE"]
+        assert rows["7"].event_id is None
+        assert rows["7"].quality_issues == ["Unsupported or missing STATE: 'UNKNOWN'"]
     finally:
         spark.stop()

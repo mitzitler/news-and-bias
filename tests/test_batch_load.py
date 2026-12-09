@@ -3,8 +3,10 @@
 import os
 import sys
 from datetime import date, timedelta
+from pathlib import Path
 from uuid import uuid4
 
+import psycopg
 import pytest
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
@@ -12,9 +14,7 @@ from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 
 from news_and_bias.batch.join import serving_columns
-from news_and_bias.batch.load import load_batch
-
-postgres = pytest.importorskip("news_and_bias.serving.postgres", reason="Requires Bundle 1 (PR #5)")
+from news_and_bias.serving import postgres
 
 
 def test_atomic_batch_reload_counties_empty_ranges_and_overlapping_cohorts(tmp_path, monkeypatch):
@@ -65,6 +65,10 @@ def test_atomic_batch_reload_counties_empty_ranges_and_overlapping_cohorts(tmp_p
             "total_article_count long, observed_total_article_count long, "
             "gkg_files_received int, gkg_day_complete boolean",
         )
+        # Match the confidence-enabled pipeline as well as the current unscored pipeline.
+        daily_input = daily_input.withColumn(
+            "high_confidence_article_count", F.lit(None).cast("long")
+        )
         daily = serving_columns(daily_input, names, followup=False)
         timeline = serving_columns(
             daily_input.withColumn("event_start_date", F.lit(day)).withColumn("lag_days", F.lit(0)),
@@ -78,8 +82,15 @@ def test_atomic_batch_reload_counties_empty_ranges_and_overlapping_cohorts(tmp_p
             daily_df.write.mode("overwrite").parquet(f"{path}/daily")
             followup_df.write.mode("overwrite").parquet(f"{path}/followup")
 
-        def load():
-            return load_batch(spark, path, day, day, dsn=scoped_dsn)
+        def load(end_date=day):
+            return postgres.load_historical_parquet(
+                spark,
+                f"{path}/daily",
+                f"{path}/followup",
+                start_date=day,
+                end_date=end_date,
+                dsn=scoped_dsn,
+            )
 
         def read():
             with postgres.connect_postgres(scoped_dsn) as conn:
@@ -112,13 +123,51 @@ def test_atomic_batch_reload_counties_empty_ranges_and_overlapping_cohorts(tmp_p
         assert d[0]["article_count"] is None
         assert d[0]["observed_article_count"] == 2
         assert d[0]["observed_baseline_article_count"] == 4
+        with postgres.connect_postgres(scoped_dsn) as conn:
+            for view, count in (
+                ("historical_daily_state", 0),
+                ("historical_daily_county", 1),
+                ("historical_followup_state", 1),
+                ("historical_followup_county", 1),
+            ):
+                result = conn.execute(
+                    sql.SQL("SELECT count(*) AS n FROM {}").format(sql.Identifier(view))
+                ).fetchone()
+                assert result["n"] == count
+
+        # A now-empty final day must clear stale rows beyond the input's inferred range.
+        last_day = day + timedelta(days=1)
+        with postgres.connect_postgres(scoped_dsn) as conn:
+            postgres.replace_historical_daily(
+                conn, [{"state": "AL", "coverage_date": last_day, "disaster_type": "flood"}]
+            )
+            postgres.replace_historical_followup(
+                conn,
+                [
+                    {
+                        "state": "AL",
+                        "coverage_date": last_day,
+                        "disaster_type": "flood",
+                        "event_start_date": last_day,
+                        "coverage_lag_days": 0,
+                    }
+                ],
+            )
+        assert load(end_date=last_day) == (1, 1)
+        with postgres.connect_postgres(scoped_dsn) as conn:
+            assert postgres.read_historical_daily(conn, last_day, last_day, geography="all") == []
+            assert (
+                postgres.read_historical_followup(conn, last_day, last_day, geography="all") == []
+            )
+        d, f = read()
+        assert len(d) == 1 and len(f) == 2
 
         # A failure in the second table rolls back the already-replaced daily rows.
         save(
             daily.withColumn("observed_article_count", F.lit(9).cast("long")),
             timeline.withColumn("coverage_lag_days", F.lit(15)),
         )
-        with pytest.raises(ValueError, match="lag"):
+        with pytest.raises(psycopg.errors.CheckViolation, match="lag_matches_date"):
             load()
         assert read() == (d, f)
 
@@ -130,12 +179,32 @@ def test_atomic_batch_reload_counties_empty_ranges_and_overlapping_cohorts(tmp_p
         assert f[0]["event_start_date"] == day - timedelta(days=1)
 
         save(daily.withColumn("unexpected", F.lit(1)))
-        with pytest.raises(ValueError, match="contract columns"):
+        with pytest.raises(ValueError, match="Unknown historical_daily columns"):
             load()
         save(daily.withColumn("coverage_date", F.lit(day + timedelta(days=1))))
         with pytest.raises(ValueError, match="outside"):
             load()
         assert read() == (d, f)
+        # Even valid Parquet part files are not loadable until Spark commits the table.
+        Path(f"{path}/followup/_SUCCESS").unlink()
+        with pytest.raises(ValueError, match="missing _SUCCESS"):
+            load()
+        assert read() == (d, f)
+
+        with postgres.connect_postgres(scoped_dsn) as conn:
+            for table in ("historical_daily", "historical_followup"):
+                state_rows = conn.execute(
+                    sql.SQL(
+                        "SELECT * FROM {} WHERE geography_level != 'state' "
+                        "OR county_fips IS NOT NULL"
+                    ).format(sql.Identifier(table + "_state"))
+                ).fetchall()
+                county_rows = conn.execute(
+                    sql.SQL(
+                        "SELECT * FROM {} WHERE geography_level != 'county' OR county_fips IS NULL"
+                    ).format(sql.Identifier(table + "_county"))
+                ).fetchall()
+                assert state_rows == county_rows == []
     finally:
         spark.stop()
         with postgres.connect_postgres(dsn) as conn:
