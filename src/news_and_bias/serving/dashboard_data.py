@@ -1,0 +1,225 @@
+"""Shape serving-table rows into the frames the dashboard draws. No Streamlit here."""
+
+from collections.abc import Iterable, Mapping
+from datetime import date
+from decimal import Decimal
+from typing import Any
+
+import pandas as pd
+
+from news_and_bias.config import FOLLOWUP_DAYS
+
+# A death and $1M of property + crop damage each count as one unit of NOAA impact.
+DAMAGE_PER_IMPACT_USD = 1_000_000
+
+GAP_COLUMNS = [
+    "state",
+    "articles",
+    "baseline",
+    "share",
+    "partial_days",
+    "noaa_events",
+    "deaths",
+    "injuries",
+    "damage_usd",
+    "impact",
+    "articles_per_impact",
+]
+
+
+def _frame(rows: Iterable[Mapping[str, Any]]) -> pd.DataFrame:
+    frame = pd.DataFrame(list(rows))
+    for column in frame.columns:
+        # NUMERIC columns arrive as Decimal; make them plain floats for pandas and Plotly.
+        if frame[column].map(lambda value: isinstance(value, Decimal)).any():
+            frame[column] = pd.to_numeric(frame[column], errors="coerce")
+    return frame
+
+
+def _state_only(frame: pd.DataFrame) -> pd.DataFrame:
+    # County rows overlap their state totals, so they must never be summed with them.
+    if "county_fips" in frame.columns:
+        frame = frame[frame["county_fips"].isna()]
+    return frame
+
+
+def _articles(frame: pd.DataFrame, high_confidence: bool) -> tuple[pd.Series, pd.Series]:
+    """Article count per row, and whether it came from a partial (incomplete) GKG day."""
+    if high_confidence:
+        counts = frame["high_confidence_article_count"].astype("Float64")
+        return counts, pd.Series(False, index=frame.index)
+    complete = frame["article_count"].astype("Float64")
+    partial = complete.isna() & frame["observed_article_count"].notna()
+    return complete.fillna(frame["observed_article_count"].astype("Float64")), partial
+
+
+def _baseline(frame: pd.DataFrame) -> pd.Series:
+    baseline = frame["baseline_article_count"].astype("Float64")
+    if "observed_baseline_article_count" in frame.columns:
+        baseline = baseline.fillna(frame["observed_baseline_article_count"].astype("Float64"))
+    return baseline
+
+
+def has_high_confidence(rows: Iterable[Mapping[str, Any]]) -> bool:
+    return any(row.get("high_confidence_article_count") is not None for row in rows)
+
+
+def hazards(rows: Iterable[Mapping[str, Any]]) -> list[str]:
+    return sorted({row["disaster_type"] for row in rows})
+
+
+def state_gap_table(
+    daily_rows: Iterable[Mapping[str, Any]], hazard: str, *, high_confidence: bool = False
+) -> pd.DataFrame:
+    """One row per state: coverage for a hazard next to what NOAA recorded."""
+    frame = _state_only(_frame(daily_rows))
+    if frame.empty:
+        return pd.DataFrame(columns=GAP_COLUMNS)
+    frame = frame[frame["disaster_type"] == hazard]
+    if frame.empty:
+        return pd.DataFrame(columns=GAP_COLUMNS)
+
+    articles, partial = _articles(frame, high_confidence)
+    damage = frame["property_damage_usd"].astype("Float64").fillna(0) + frame[
+        "crop_damage_usd"
+    ].astype("Float64").fillna(0)
+    frame = frame.assign(
+        articles=articles,
+        partial=partial,
+        baseline=_baseline(frame),
+        damage_usd=damage,
+    )
+    table = (
+        frame.groupby("state")
+        .agg(
+            articles=("articles", lambda s: s.sum(min_count=1)),
+            baseline=("baseline", lambda s: s.sum(min_count=1)),
+            partial_days=("partial", "sum"),
+            noaa_events=("noaa_event_count", "sum"),
+            deaths=("deaths", lambda s: s.sum(min_count=1)),
+            injuries=("injuries", lambda s: s.sum(min_count=1)),
+            damage_usd=("damage_usd", "sum"),
+        )
+        .reset_index()
+    )
+    table["share"] = table["articles"] / table["baseline"].where(table["baseline"] > 0)
+    table["impact"] = table["deaths"].astype("Float64").fillna(0) + (
+        table["damage_usd"] / DAMAGE_PER_IMPACT_USD
+    )
+    table["articles_per_impact"] = table["articles"] / table["impact"].where(table["impact"] > 0)
+    return table[GAP_COLUMNS].sort_values("state", ignore_index=True)
+
+
+def onsets(followup_rows: Iterable[Mapping[str, Any]]) -> pd.DataFrame:
+    """Available (state, hazard, onset) choices, most recent first."""
+    frame = _state_only(_frame(followup_rows))
+    columns = ["state", "disaster_type", "event_start_date"]
+    if frame.empty:
+        return pd.DataFrame(columns=columns)
+    return (
+        frame[columns]
+        .drop_duplicates()
+        .sort_values(["event_start_date", "state", "disaster_type"], ascending=[False, True, True])
+        .reset_index(drop=True)
+    )
+
+
+def followup_curve(
+    followup_rows: Iterable[Mapping[str, Any]],
+    state: str,
+    hazard: str,
+    event_start_date: date,
+    *,
+    high_confidence: bool = False,
+) -> pd.DataFrame:
+    """Articles on each day 0..FOLLOWUP_DAYS after one onset; missing days stay NaN."""
+    lags = pd.DataFrame({"coverage_lag_days": range(FOLLOWUP_DAYS + 1)})
+    frame = _state_only(_frame(followup_rows))
+    if not frame.empty:
+        frame = frame[
+            (frame["state"] == state)
+            & (frame["disaster_type"] == hazard)
+            & (frame["event_start_date"] == event_start_date)
+        ]
+    if frame.empty:
+        return lags.assign(articles=float("nan"), baseline=float("nan"), share=float("nan"))
+
+    articles, _ = _articles(frame, high_confidence)
+    frame = frame.assign(articles=articles, baseline=_baseline(frame))
+    curve = lags.merge(
+        frame[["coverage_lag_days", "coverage_date", "articles", "baseline"]],
+        on="coverage_lag_days",
+        how="left",
+    )
+    curve["share"] = curve["articles"] / curve["baseline"].where(curve["baseline"] > 0)
+    return curve
+
+
+def onset_impact(
+    followup_rows: Iterable[Mapping[str, Any]], state: str, hazard: str, event_start_date: date
+) -> dict[str, float]:
+    """NOAA deaths and damage for one onset, read off its day-0 row."""
+    frame = _state_only(_frame(followup_rows))
+    if frame.empty:
+        return {}
+    frame = frame[
+        (frame["state"] == state)
+        & (frame["disaster_type"] == hazard)
+        & (frame["event_start_date"] == event_start_date)
+        & (frame["coverage_lag_days"] == 0)
+    ]
+    if frame.empty:
+        return {}
+    row = frame.iloc[0]
+    return {
+        "noaa_events": float(row["noaa_event_count"]),
+        "deaths": float(row["deaths"]) if pd.notna(row["deaths"]) else float("nan"),
+        "damage_usd": float(
+            (row["property_damage_usd"] if pd.notna(row["property_damage_usd"]) else 0)
+            + (row["crop_damage_usd"] if pd.notna(row["crop_damage_usd"]) else 0)
+        ),
+    }
+
+
+def latest_live(live_rows: Iterable[Mapping[str, Any]]) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Rows from the newest stream window, and total articles per window over time."""
+    frame = _state_only(_frame(live_rows))
+    if frame.empty:
+        latest = pd.DataFrame(
+            columns=["state", "disaster_type", "window_start", "window_end", "articles"]
+        )
+        return latest, pd.DataFrame(columns=["window_start", "articles"])
+    frame = frame.assign(articles=frame["observed_article_count"].astype("Float64"))
+    newest = frame["window_end"].max()
+    latest = (
+        frame[frame["window_end"] == newest][
+            ["state", "disaster_type", "window_start", "window_end", "articles"]
+        ]
+        .sort_values("articles", ascending=False)
+        .reset_index(drop=True)
+    )
+    series = (
+        frame.groupby("window_start", as_index=False)["articles"]
+        .sum()
+        .sort_values("window_start", ignore_index=True)
+    )
+    return latest, series
+
+
+def live_scores(score_rows: Iterable[Mapping[str, Any]]) -> pd.DataFrame:
+    """Latest live predictions next to observed counts, newest model version only."""
+    frame = _state_only(_frame(score_rows))
+    columns = ["state", "disaster_type", "coverage_date", "predicted", "observed", "ratio"]
+    if frame.empty:
+        return pd.DataFrame(columns=columns)
+    frame = frame[frame["source"] == "live"]
+    if frame.empty:
+        return pd.DataFrame(columns=columns)
+    frame = frame[frame["model_version"] == frame["model_version"].max()]
+    frame = frame[frame["coverage_date"] == frame["coverage_date"].max()]
+    frame = frame.assign(
+        predicted=frame["predicted_article_count"].astype("Float64"),
+        observed=frame["observed_article_count"].astype("Float64"),
+    )
+    frame["ratio"] = frame["observed"] / frame["predicted"].where(frame["predicted"] > 0)
+    return frame[columns].sort_values("ratio", ignore_index=True)

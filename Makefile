@@ -1,4 +1,4 @@
-.PHONY: help up down poll stream backfill clean-data join train dashboard postgres-init load-historical audit-tags test test-serving lint fmt
+.PHONY: help up down poll stream backfill clean-data join train dashboard postgres-init load-historical seed-dashboard audit-tags test test-serving lint fmt
 
 PYTHON ?= $(if $(shell command -v uv 2>/dev/null),uv run python,.venv/bin/python)
 
@@ -35,6 +35,9 @@ train:  ## Batch layer: train and save the model
 
 dashboard:  ## Serving layer: run the Streamlit dashboard
 	uv run streamlit run dashboard/app.py
+
+seed-dashboard:  ## Fill local Postgres with synthetic rows for the dashboard (ARGS="--with-scores")
+	uv run python scripts/seed_dashboard.py $(ARGS)
 
 postgres-init:  ## Create serving tables in the configured Postgres database
 	uv run python -m news_and_bias.serving.postgres init $(ARGS)

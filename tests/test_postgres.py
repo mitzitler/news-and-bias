@@ -20,6 +20,7 @@ from news_and_bias.serving.postgres import (
     initialize_postgres,
     load_historical_parquet,
     read_coverage_scores,
+    read_historical_bounds,
     read_historical_daily,
     read_historical_followup,
     read_live_coverage,
@@ -78,6 +79,7 @@ def test_serving_contract_tables_and_roundtrips(pg_connection) -> None:
         "article_count": None,
         "high_confidence_article_count": 0,
     }
+    assert read_historical_bounds(connection) is None
     assert replace_historical_daily(connection, [daily]) == 1
     daily_rows = read_historical_daily(connection, day, day, "NY")
     assert len(daily_rows) == 1
@@ -107,6 +109,7 @@ def test_serving_contract_tables_and_roundtrips(pg_connection) -> None:
     assert followup_rows[0]["article_count"] == 4
     # Daily and follow-up tables remain completely isolated.
     assert len(read_historical_daily(connection, day, day, "NY")) == 1
+    assert read_historical_bounds(connection) == (day, day)
 
     window_start = datetime(2030, 1, 15, tzinfo=UTC)
     window_end = datetime(2030, 1, 16, tzinfo=UTC)

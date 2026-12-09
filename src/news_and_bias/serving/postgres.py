@@ -568,6 +568,18 @@ def read_coverage_scores(
     )
 
 
+def read_historical_bounds(connection: psycopg.Connection) -> tuple[date, date] | None:
+    """First and last coverage_date in historical_daily, or None when it is empty."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT min(coverage_date) AS first, max(coverage_date) AS last FROM historical_daily"
+        )
+        row = cursor.fetchone()
+    if row is None or row["first"] is None:
+        return None
+    return row["first"], row["last"]
+
+
 def _date_bounds(df, column: str = "coverage_date") -> tuple[date, date] | None:
     from pyspark.sql import functions as F
 

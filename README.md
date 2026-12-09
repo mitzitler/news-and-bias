@@ -186,6 +186,30 @@ POSTGRES_TEST_DSN=postgresql://gdelt:gdelt@localhost:5432/gdelt uv run pytest te
 Each database test creates its own schema and rolls back its changes. CI runs these tests
 against Postgres 16; without `POSTGRES_TEST_DSN`, only the database tests are skipped.
 
+## Dashboard
+
+A Streamlit app (`dashboard/app.py`) that reads only from the serving tables. It has three tabs:
+
+- **Coverage gap:** a US map of one disaster type's coverage by state (articles, share of the state's
+  news, or articles per unit of NOAA impact), a scatter of coverage against NOAA deaths and damage for
+  every disaster type, and the table behind them.
+- **Disaster timeline:** articles on each day 0–14 after one NOAA onset, from `historical_followup`.
+- **Live:** the newest 15-minute stream windows from `live_coverage`, and model scores once they exist.
+
+To try it before real data is loaded, fill a local Postgres with synthetic rows:
+
+```bash
+make up
+make seed-dashboard              # ARGS="--with-scores" also adds fake model scores
+make dashboard
+```
+
+The seed writes July 5–24, 2025 historical rows and the last six hours of live windows. The numbers
+are made up, and the script refuses to run against a non-local database. Loading a real batch run with
+`make load-batch` over the same dates replaces the synthetic historical rows. The pure data shaping
+lives in `serving/dashboard_data.py` and is unit tested; `tests/test_dashboard_app.py` renders the
+app with stubbed reads, so it needs no database.
+
 ## Where to start
 
 1. Read `notebooks/gdelt_noaa_exploration.ipynb` for what the data looks like.
