@@ -203,6 +203,10 @@ collapsible filter bar, and every chart has hover details and zoom. The tabs are
 
 The look (Source Serif 4 headlines, Libre Franklin text) is set in `.streamlit/config.toml`.
 
+![Coverage gap tab, showing synthetic seed data](docs/dashboard_coverage_gap.png)
+
+*The Coverage gap tab running on `make seed-dashboard` data. The numbers are made up.*
+
 To try it before real data is loaded, fill a local Postgres with synthetic rows:
 
 ```bash
