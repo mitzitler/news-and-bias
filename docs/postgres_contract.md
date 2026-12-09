@@ -63,6 +63,12 @@ to an existing database.
 
 ## Batch handoff
 
+Use `make load-batch` for full batch reruns: it passes `--require-range` to the shared loader,
+which requires both `--start` and `--end` before starting Spark. This clears stale rows on dates
+that no longer appear in the output, including empty boundary days. Direct `load-historical`
+calls still support inferred ranges for ad-hoc loads; inference cannot clear dates absent from
+the new data.
+
 ```bash
 make postgres-init
 make load-historical ARGS="--input <printed-run-directory> --start 2025-07-05 --end 2025-07-06 --batch-size 1000"

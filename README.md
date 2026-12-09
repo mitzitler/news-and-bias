@@ -120,7 +120,10 @@ make load-batch ARGS="--input <printed-run-directory> --start 2025-07-05 --end 2
 
 The Parquet files use the exact stored column names from Bundle 1, including lowercase
 `disaster_type`, `coverage_lag_days`, `within_noaa_window`, and `noaa_event_types`.
-`load-batch` is an alias for the shared `serving.postgres load-historical` command. It streams
+`load-batch` calls the shared `serving.postgres load-historical` command with `--require-range`,
+requiring both `--start` and `--end` before starting Spark. This ensures empty days at the edges
+of a rerun still replace stale rows. Direct `load-historical` calls may omit both bounds for
+ad-hoc loads, but then only the range present in the data is replaced. The shared loader streams
 rows in batches and replaces both tables in one transaction. Daily rows are replaced by coverage
 date; follow-ups by **event-start date**, preserving other onsets whose follow-up windows overlap.
 Explicit date bounds also remove stale rows when the new result is empty. A failed second table
@@ -134,7 +137,8 @@ summed without a geography filter.
 Run `POSTGRES_TEST_DSN=<isolated-test-dsn> uv run pytest tests/test_batch_load.py -q` to check
 county round-trips, replay, rollback, incomplete outputs, empty reloads, and overlapping cohorts.
 Unsupported NOAA states are recorded in `noaa_quality` with the original event ID and state.
-The hazard crosswalk now includes CYCLONE, ERUPTION, TREMOR, and NOAA Volcanic Ash. Rerun
+The hazard crosswalk now includes CYCLONE, ERUPTION, TREMOR, and NOAA Volcanic Ashfall
+(also accepting Volcanic Ash). Rerun
 cleaning, joining, and loading to apply these corrections to existing data.
 
 ### Verified sample (December 6)

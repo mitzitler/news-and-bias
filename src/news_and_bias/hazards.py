@@ -86,7 +86,7 @@ HAZARDS = {
     "avalanche": (("Avalanche",), ("AVALANCHE",)),
     "tsunami": (("Tsunami",), ("TSUNAMI",)),
     "earthquake": ((), ("EARTHQUAKE", "TEMBLOR", "AFTERSHOCK", "TREMOR")),
-    "volcano": (("Volcanic Ash",), ("VOLCAN", "LAVA", "ERUPTION")),
+    "volcano": (("Volcanic Ash", "Volcanic Ashfall"), ("VOLCAN", "LAVA", "ERUPTION")),
 }
 
 NOAA_HAZARDS = {

@@ -82,13 +82,13 @@ def test_atomic_batch_reload_counties_empty_ranges_and_overlapping_cohorts(tmp_p
             daily_df.write.mode("overwrite").parquet(f"{path}/daily")
             followup_df.write.mode("overwrite").parquet(f"{path}/followup")
 
-        def load():
+        def load(end_date=day):
             return postgres.load_historical_parquet(
                 spark,
                 f"{path}/daily",
                 f"{path}/followup",
                 start_date=day,
-                end_date=day,
+                end_date=end_date,
                 dsn=scoped_dsn,
             )
 
@@ -134,6 +134,33 @@ def test_atomic_batch_reload_counties_empty_ranges_and_overlapping_cohorts(tmp_p
                     sql.SQL("SELECT count(*) AS n FROM {}").format(sql.Identifier(view))
                 ).fetchone()
                 assert result["n"] == count
+
+        # A now-empty final day must clear stale rows beyond the input's inferred range.
+        last_day = day + timedelta(days=1)
+        with postgres.connect_postgres(scoped_dsn) as conn:
+            postgres.replace_historical_daily(
+                conn, [{"state": "AL", "coverage_date": last_day, "disaster_type": "flood"}]
+            )
+            postgres.replace_historical_followup(
+                conn,
+                [
+                    {
+                        "state": "AL",
+                        "coverage_date": last_day,
+                        "disaster_type": "flood",
+                        "event_start_date": last_day,
+                        "coverage_lag_days": 0,
+                    }
+                ],
+            )
+        assert load(end_date=last_day) == (1, 1)
+        with postgres.connect_postgres(scoped_dsn) as conn:
+            assert postgres.read_historical_daily(conn, last_day, last_day, geography="all") == []
+            assert (
+                postgres.read_historical_followup(conn, last_day, last_day, geography="all") == []
+            )
+        d, f = read()
+        assert len(d) == 1 and len(f) == 2
 
         # A failure in the second table rolls back the already-replaced daily rows.
         save(

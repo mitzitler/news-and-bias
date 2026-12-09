@@ -19,6 +19,7 @@ def test_hazard_crosswalk_preserves_unmatched_sources():
     assert NOAA_HAZARDS["flash flood"] == "flood"
     assert NOAA_HAZARDS["winter storm"] == "winter_storm"
     assert NOAA_HAZARDS["volcanic ash"] == "volcano"
+    assert NOAA_HAZARDS["volcanic ashfall"] == "volcano"
     assert gkg_hazards(["NATURAL_DISASTER_CYCLONES"]) == ["tropical_storm"]
     assert gkg_hazards(["NATURAL_DISASTER_ERUPTION"]) == ["volcano"]
     assert gkg_hazards(["NATURAL_DISASTER_TREMORS"]) == ["earthquake"]

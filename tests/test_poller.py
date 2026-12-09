@@ -5,7 +5,7 @@ import pytest
 from news_and_bias.ingest import poller
 
 
-class StopRun(Exception):
+class StopRunError(Exception):
     """Breaks out of poller.run's endless loop once the test has seen enough."""
 
 
@@ -31,7 +31,7 @@ def test_failed_publish_retries_the_same_file_before_moving_on(monkeypatch):
     def save(timestamp):
         saved.append(timestamp)
         if len(saved) == 2:
-            raise StopRun
+            raise StopRunError
 
     monkeypatch.setattr(poller, "make_producer", lambda: None)
     monkeypatch.setattr(poller, "poll", lambda last_seen: next(newest))
@@ -40,7 +40,7 @@ def test_failed_publish_retries_the_same_file_before_moving_on(monkeypatch):
     monkeypatch.setattr(poller, "save_last_seen", save)
     monkeypatch.setattr(poller.time, "sleep", lambda seconds: None)
 
-    with pytest.raises(StopRun):
+    with pytest.raises(StopRunError):
         poller.run(last_seen="20251202100000")
 
     assert published == ["20251202101500", "20251202103000"]
