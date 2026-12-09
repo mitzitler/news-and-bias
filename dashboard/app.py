@@ -27,27 +27,29 @@ METRICS = {
     "Share of the state's news": "share",
 }
 
-# Editorial palette: near-black ink, warm grays, blue for "more", red for "less".
+# Editorial palette: near-black ink, warm grays, orange for "less", purple for "more", teal for
+# single-series charts. No red or blue, which read as US political parties on a state map.
 INK = "#121212"
 SECONDARY = "#52514e"
 MUTED = "#898781"
 RULE = "#e1e0d9"
 NEUTRAL = "#f0efec"
 NO_DATA = "#ffffff"
-BLUE = "#2a78d6"
-RED = "#e34948"
+LESS = "#eb6834"
+MORE = "#6250d6"
+ACCENT = "#0f9a7e"
 SANS = "Libre Franklin, Helvetica Neue, Arial, sans-serif"
-# Diverging on log10(coverage index): 10x less (red) through typical (gray) to 10x more (blue).
+# Diverging on log10(coverage index): 10x less (orange) through typical (gray) to 10x more (purple).
 GAP_SCALE = [
-    (0.0, "#a92e2d"),
-    (0.25, RED),
-    (0.42, "#f4b3b0"),
+    (0.0, "#a8461a"),
+    (0.25, LESS),
+    (0.42, "#f6b89c"),
     (0.5, NEUTRAL),
-    (0.58, "#9ec5f4"),
-    (0.75, BLUE),
-    (1.0, "#1c5cab"),
+    (0.58, "#c3bdf2"),
+    (0.75, MORE),
+    (1.0, "#3b2c99"),
 ]
-BLUE_SCALE = ["#e7f0fc", "#9ec5f4", "#5598e7", "#256abf", "#0d366b"]
+ACCENT_SCALE = ["#e3f4ef", "#a5dccd", "#55bba0", "#0f9a7e", "#0a5f4e"]
 # Zoom and pan from the chart toolbar; scroll zoom stays off so it never hijacks page scrolling.
 CHART_CONFIG = {
     "scrollZoom": False,
@@ -255,8 +257,8 @@ with gap_tab:
                 headline(
                     f"Coverage gap by state: {hazard_name}, {period}",
                     "Each state's articles per unit of harm, compared with the typical disaster "
-                    "in these dates. Red is less coverage than typical, blue is more, and white "
-                    "states had no recorded deaths or damage. Hover a state for its numbers.",
+                    "in these dates. Orange is less coverage than typical, purple is more, and "
+                    "white states had no recorded deaths or damage. Hover a state for its numbers.",
                 )
                 map_rows = scored.assign(
                     color=scored["coverage_index"].clip(0.1, 10).map(math.log10)
@@ -266,7 +268,7 @@ with gap_tab:
                 map_rows = table[table[metric].notna()].assign(
                     color=lambda f: f[metric].astype(float)
                 )
-                color, scale, range_color = "color", BLUE_SCALE, None
+                color, scale, range_color = "color", ACCENT_SCALE, None
                 headline(
                     f"{metric_label} by state: {hazard_name}, {period}",
                     "Articles counted"
@@ -349,7 +351,7 @@ with gap_tab:
                     gap=ranked["coverage_index"].map(gap_phrase),
                 )
                 index = ranked["coverage_index"].clip(lower=0.05)
-                colors = [RED if value < 1 else BLUE for value in index]
+                colors = [LESS if value < 1 else MORE for value in index]
                 figure = go.Figure()
                 for label, value, line_color in zip(ranked["label"], index, colors, strict=True):
                     figure.add_trace(
@@ -415,7 +417,7 @@ with gap_tab:
                     label=gaps["state_name"] + " " + gaps["disaster_type"].map(hazard_label),
                     gap=gaps["coverage_index"].map(gap_phrase),
                     color=[
-                        RED if value < 0.5 else BLUE if value > 2 else MUTED
+                        LESS if value < 0.5 else MORE if value > 2 else MUTED
                         for value in gaps["coverage_index"]
                     ],
                     articles=gaps["articles"].astype(float).clip(lower=1),
@@ -542,10 +544,10 @@ with timeline_tab:
                     x=curve["coverage_lag_days"],
                     y=curve[measure],
                     mode="lines+markers",
-                    line={"color": BLUE, "width": 2},
-                    marker={"size": 8, "color": BLUE, "line": {"color": "white", "width": 2}},
+                    line={"color": ACCENT, "width": 2},
+                    marker={"size": 8, "color": ACCENT, "line": {"color": "white", "width": 2}},
                     fill="tozeroy",
-                    fillcolor="rgba(42, 120, 214, 0.08)",
+                    fillcolor="rgba(15, 154, 126, 0.08)",
                     customdata=curve[["coverage_date"]],
                     hovertemplate="Day %{x} (%{customdata[0]|%b %d})<br>"
                     + ("%{y:.2%}" if as_share else "%{y:,.0f} articles")
@@ -611,7 +613,7 @@ def live_panel() -> None:
             x=top["articles"],
             y=top["label"],
             orientation="h",
-            marker={"color": BLUE, "cornerradius": 4},
+            marker={"color": ACCENT, "cornerradius": 4},
             text=top["articles"].map("{:,.0f}".format),
             textposition="outside",
             textfont={"color": INK},
@@ -631,7 +633,7 @@ def live_panel() -> None:
             x=series["window_start"],
             y=series["articles"].astype(float),
             mode="lines",
-            line={"color": BLUE, "width": 2},
+            line={"color": ACCENT, "width": 2},
             hovertemplate="%{x|%H:%M} UTC<br>%{y:,.0f} articles<extra></extra>",
         )
     )
