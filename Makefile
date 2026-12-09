@@ -34,7 +34,7 @@ train:  ## Batch layer: train and save the model
 	uv run python -m news_and_bias.batch.train
 
 dashboard:  ## Serving layer: run the Streamlit dashboard
-	uv run streamlit run dashboard/app.py
+	uv run streamlit run dashboard/app.py --server.headless true
 
 seed-dashboard:  ## Fill local Postgres with synthetic rows for the dashboard (ARGS="--with-scores")
 	uv run python scripts/seed_dashboard.py $(ARGS)
