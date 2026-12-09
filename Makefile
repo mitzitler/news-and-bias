@@ -1,4 +1,4 @@
-.PHONY: help up down poll stream backfill clean-data join train dashboard postgres-init load-historical test test-serving lint fmt
+.PHONY: help up down poll stream backfill clean-data join train dashboard postgres-init load-historical audit-tags test test-serving lint fmt
 
 PYTHON ?= $(if $(shell command -v uv 2>/dev/null),uv run python,.venv/bin/python)
 
@@ -41,6 +41,9 @@ postgres-init:  ## Create serving tables in the configured Postgres database
 
 load-historical:  ## Serving layer: load joined Parquet (ARGS="--input path")
 	uv run python -m news_and_bias.serving.postgres load-historical $(ARGS)
+
+audit-tags:  ## Analysis: audit GDELT NATURAL_DISASTER_* tags -> docs/gdelt_tag_audit.md
+	uv run python scripts/gdelt_tag_audit.py $(ARGS)
 
 test:  ## Run tests
 	uv run pytest || [ $$? -eq 5 ]
