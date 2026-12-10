@@ -20,15 +20,19 @@ from news_and_bias.serving.postgres import (
     initialize_postgres,
     load_historical_parquet,
     read_coverage_scores,
+    read_historical_baseline,
     read_historical_bounds,
     read_historical_daily,
     read_historical_followup,
     read_live_coverage,
+    read_metadata,
+    replace_historical_baseline,
     replace_historical_coverage,
     replace_historical_daily,
     replace_historical_followup,
     upsert_coverage_scores,
     upsert_live_coverage,
+    write_metadata,
 )
 
 
@@ -154,6 +158,42 @@ def test_schema_is_idempotent(pg_connection) -> None:
     replace_historical_daily(pg_connection, [row])
     initialize_postgres(pg_connection)
     assert len(read_historical_daily(pg_connection, day, day)) == 1
+
+
+def test_baseline_replaces_its_range_and_metadata_upserts(pg_connection) -> None:
+    day = date(2030, 1, 15)
+
+    def baseline(state, offset, count):
+        return {
+            "state": state,
+            "coverage_date": day + timedelta(days=offset),
+            "baseline_article_count": count,
+            "observed_baseline_article_count": count,
+            "gkg_files_received": 96,
+            "gkg_day_complete": True,
+        }
+
+    replace_historical_baseline(pg_connection, [baseline("TX", 0, 10), baseline("TX", 5, 50)])
+    replace_historical_baseline(
+        pg_connection, [baseline("TX", 0, 20), baseline("NY", 1, 30)], start_date=day,
+        end_date=day + timedelta(days=1),
+    )  # fmt: skip
+    rows = read_historical_baseline(pg_connection, day, day + timedelta(days=5))
+    assert sorted((r["state"], r["baseline_article_count"]) for r in rows) == [
+        ("NY", 30),
+        ("TX", 20),
+        ("TX", 50),
+    ]
+    # A complete count on an incomplete day is rejected; the savepoint keeps the test schema.
+    with pytest.raises(psycopg.errors.CheckViolation), pg_connection.transaction():
+        replace_historical_baseline(
+            pg_connection, [{**baseline("TX", 9, 1), "gkg_day_complete": False}]
+        )
+
+    assert read_metadata(pg_connection, "historical_source") is None
+    write_metadata(pg_connection, "historical_source", "synthetic")
+    write_metadata(pg_connection, "historical_source", "batch run x")
+    assert read_metadata(pg_connection, "historical_source") == "batch run x"
 
 
 @pytest.mark.parametrize(

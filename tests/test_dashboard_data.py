@@ -169,3 +169,98 @@ def test_live_scores_use_newest_model_and_live_source():
     )
     assert scores["state"].tolist() == ["TX", "NY"]
     assert scores["ratio"].tolist() == [0.5, 3.0]
+
+
+def test_share_divides_by_every_day_of_the_states_news():
+    # A flood row on day 1 and only a heat row on day 2: both days are the state's news.
+    rows = [
+        daily(article_count=10, baseline_article_count=100, observed_baseline_article_count=100),
+        daily(
+            day=DAY + timedelta(days=1),
+            hazard="heat",
+            article_count=3,
+            baseline_article_count=100,
+            observed_baseline_article_count=100,
+        ),
+    ]
+    tx = dd.state_gap_table(rows, "flood").iloc[0]
+    assert tx["baseline"] == 200
+    assert tx["share"] == 10 / 200
+
+
+def test_baseline_table_covers_days_with_no_hazard_rows():
+    baseline = [
+        {"state": "TX", "county_fips": None, "coverage_date": DAY + timedelta(days=d),
+         "baseline_article_count": 100, "observed_baseline_article_count": 100}
+        for d in range(3)
+    ] + [
+        {"state": "TX", "county_fips": "48265", "coverage_date": DAY,
+         "baseline_article_count": 999, "observed_baseline_article_count": 999},
+    ]  # fmt: skip
+    tx = dd.state_gap_table([daily(article_count=10)], "flood", baseline_rows=baseline).iloc[0]
+    assert tx["baseline"] == 300
+    assert tx["share"] == 10 / 300
+
+
+def test_days_without_gkg_files_are_flagged_and_get_no_gap():
+    # Day 2 has no GKG counts at all but 100 deaths: comparing would invent a huge gap.
+    rows = [
+        daily(article_count=10, deaths=1),
+        daily(
+            day=DAY + timedelta(days=1),
+            article_count=None,
+            observed_article_count=None,
+            baseline_article_count=None,
+            observed_baseline_article_count=None,
+            gkg_files_received=0,
+            deaths=100,
+        ),
+        daily(state="NY", article_count=50, deaths=1),
+    ]
+    tx = dd.state_gap_table(rows, "flood").set_index("state").loc["TX"]
+    assert tx["articles"] == 10
+    assert tx["partial_days"] == 0
+    assert tx["missing_days"] == 1
+    gaps = dd.coverage_gaps(rows).set_index("state")
+    assert pd.isna(gaps.loc["TX", "coverage_index"])
+    # The median comes from fully observed disasters only.
+    assert gaps.loc["NY", "typical"] == 50
+    assert gaps.loc["NY", "coverage_index"] == 1
+
+
+def test_zero_median_leaves_every_index_blank():
+    rows = [
+        daily(state="TX", article_count=0, observed_article_count=0, deaths=1),
+        daily(state="NY", article_count=0, observed_article_count=0, deaths=1),
+        daily(state="AZ", article_count=10, deaths=1),
+    ]
+    gaps = dd.coverage_gaps(rows)
+    assert gaps["typical"].iloc[0] == 0
+    assert gaps["coverage_index"].isna().all()
+    assert sorted(gaps["articles"].tolist()) == [0, 0, 10]
+
+
+def test_hazards_gdelt_never_tagged_stay_out_of_the_comparison():
+    # No hail articles anywhere: hail's zeros measure tagging, not coverage.
+    rows = [
+        daily(state="TX", hazard="hail", article_count=0, observed_article_count=0, deaths=1),
+        daily(state="OK", hazard="hail", article_count=0, observed_article_count=0, deaths=2),
+        daily(state="TX", article_count=40, deaths=1),
+        daily(state="NY", article_count=10, deaths=1),
+        daily(state="AZ", hazard="heat", article_count=None, observed_article_count=None),
+    ]
+    assert dd.untagged_hazards(rows) == ["hail"]
+    gaps = dd.coverage_gaps(rows)
+    assert set(gaps["disaster_type"]) == {"flood"}
+    assert gaps["typical"].iloc[0] == 25
+
+
+def test_day_status_counts_complete_partial_and_missing_days():
+    rows = [
+        daily(gkg_files_received=96),
+        daily(hazard="heat", gkg_files_received=96),
+        daily(day=DAY + timedelta(days=1), gkg_files_received=80),
+        daily(day=DAY + timedelta(days=2), gkg_files_received=0),
+    ]
+    assert dd.day_status(rows) == {"complete": 1, "partial": 1, "missing": 1}
+    assert dd.day_status([]) == {"complete": 0, "partial": 0, "missing": 0}

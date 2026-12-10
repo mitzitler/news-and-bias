@@ -2,9 +2,10 @@
 
 import random
 from contextlib import nullcontext
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
+import pandas as pd
 import pytest
 import streamlit as st
 from streamlit.testing.v1 import AppTest
@@ -25,7 +26,7 @@ def load_seed():
     return module
 
 
-def stub_reads(monkeypatch, daily, followup, live, scores):
+def stub_reads(monkeypatch, daily, followup, live, scores, baseline=(), source="synthetic"):
     def by_date(rows):
         return lambda _connection, start, end, *args, **kwargs: [
             row for row in rows if start <= row["coverage_date"] <= end
@@ -38,7 +39,9 @@ def stub_reads(monkeypatch, daily, followup, live, scores):
         "read_historical_bounds",
         lambda _connection: (min(dates), max(dates)) if dates else None,
     )
+    monkeypatch.setattr(postgres, "read_metadata", lambda _connection, _key: source)
     monkeypatch.setattr(postgres, "read_historical_daily", by_date(daily))
+    monkeypatch.setattr(postgres, "read_historical_baseline", by_date(baseline))
     monkeypatch.setattr(postgres, "read_historical_followup", by_date(followup))
     monkeypatch.setattr(postgres, "read_live_coverage", by_date(live))
     monkeypatch.setattr(postgres, "read_coverage_scores", by_date(scores))
@@ -53,11 +56,22 @@ def seed():
 def test_dashboard_renders_seeded_data(monkeypatch, seed):
     daily, followup = seed.historical_rows(random.Random(42))
     live = seed.live_rows(random.Random(7), datetime.now(UTC))
-    stub_reads(monkeypatch, daily, followup, live, seed.score_rows(random.Random(1), live))
+    stub_reads(
+        monkeypatch,
+        daily,
+        followup,
+        live,
+        seed.score_rows(random.Random(1), live),
+        baseline=seed.baseline_rows(random.Random(3)),
+    )
 
     app = AppTest.from_file(APP, default_timeout=60).run()
     assert not app.exception
     assert not app.error
+    assert any(
+        "Synthetic sample data" in block.value and "1 with some GKG files missing" in block.value
+        for block in app.markdown
+    )
     assert [tab.label for tab in app.tabs] == [
         "Coverage gap",
         "Disaster timeline",
@@ -79,6 +93,77 @@ def test_dashboard_renders_seeded_data(monkeypatch, seed):
     assert tx["articles"] == sum(
         r["article_count"] or r["observed_article_count"] for r in tx_state_rows
     )
+
+
+def gap_row(state, articles, day=date(2025, 7, 5), **values):
+    row = {
+        "state": state,
+        "county_fips": None,
+        "coverage_date": day,
+        "disaster_type": "flood",
+        "noaa_event_count": 1,
+        "property_damage_usd": None,
+        "crop_damage_usd": None,
+        "deaths": 1,
+        "injuries": None,
+        "observed_article_count": articles,
+        "article_count": articles,
+        "baseline_article_count": 1000,
+        "observed_baseline_article_count": 1000,
+        "high_confidence_article_count": None,
+        "gkg_files_received": 96,
+        "gkg_day_complete": True,
+    }
+    return {**row, **values}
+
+
+def test_dashboard_survives_a_zero_typical_ratio(monkeypatch):
+    # Most disasters got no articles, so the median ratio is 0 and no gap can be computed.
+    stub_reads(
+        monkeypatch,
+        [gap_row("TX", 0), gap_row("NY", 0), gap_row("AZ", 10)],
+        [],
+        [],
+        [],
+        source=None,
+    )
+
+    app = AppTest.from_file(APP, default_timeout=60).run()
+    assert not app.exception
+    assert any("can't be computed" in caption.value for caption in app.caption)
+    assert app.radio(key="metric").value == "Articles"
+    table = app.dataframe[0].value.set_index("state_name")
+    assert table["articles"].tolist() == [10, 0, 0]
+    assert table["coverage_index"].isna().all()
+
+
+def test_dashboard_flags_days_with_no_news_data(monkeypatch):
+    day = date(2025, 7, 5)
+    missing = {
+        "observed_article_count": None,
+        "article_count": None,
+        "gkg_files_received": 0,
+        "gkg_day_complete": False,
+    }
+    daily = [
+        gap_row("TX", 10),
+        gap_row("TX", None, day + timedelta(days=1), deaths=100, **missing),
+        gap_row("NY", 50),
+        gap_row("AZ", 20),
+    ]
+    stub_reads(monkeypatch, daily, [], [], [], source="batch run data/curated/run-1")
+
+    app = AppTest.from_file(APP, default_timeout=60).run()
+    assert not app.exception
+    assert any(
+        "Real data" in block.value and "1 with no news data" in block.value
+        for block in app.markdown
+    )
+    assert any("no GKG files at all" in caption.value for caption in app.caption)
+    assert any("1 disaster is left out" in caption.value for caption in app.caption)
+    tx = app.dataframe[0].value.set_index("state_name").loc["Texas"]
+    assert tx["missing_days"] == 1
+    assert pd.isna(tx["coverage_index"])
 
 
 def test_dashboard_explains_empty_tables(monkeypatch):

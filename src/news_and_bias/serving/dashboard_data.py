@@ -34,6 +34,7 @@ GAP_COLUMNS = [
     "baseline",
     "share",
     "partial_days",
+    "missing_days",
     "noaa_events",
     "deaths",
     "injuries",
@@ -59,14 +60,16 @@ def _state_only(frame: pd.DataFrame) -> pd.DataFrame:
     return frame
 
 
-def _articles(frame: pd.DataFrame, high_confidence: bool) -> tuple[pd.Series, pd.Series]:
-    """Article count per row, and whether it came from a partial (incomplete) GKG day."""
+def _articles(frame: pd.DataFrame, high_confidence: bool) -> tuple[pd.Series, pd.Series, pd.Series]:
+    """Article count per row, and whether its GKG day was partial or had no files at all."""
+    observed = frame["observed_article_count"].astype("Float64")
+    missing = observed.isna()
     if high_confidence:
         counts = frame["high_confidence_article_count"].astype("Float64")
-        return counts, pd.Series(False, index=frame.index)
+        return counts, pd.Series(False, index=frame.index), missing
     complete = frame["article_count"].astype("Float64")
-    partial = complete.isna() & frame["observed_article_count"].notna()
-    return complete.fillna(frame["observed_article_count"].astype("Float64")), partial
+    partial = complete.isna() & ~missing
+    return complete.fillna(observed), partial, missing
 
 
 def _baseline(frame: pd.DataFrame) -> pd.Series:
@@ -74,6 +77,25 @@ def _baseline(frame: pd.DataFrame) -> pd.Series:
     if "observed_baseline_article_count" in frame.columns:
         baseline = baseline.fillna(frame["observed_baseline_article_count"].astype("Float64"))
     return baseline
+
+
+def _state_baselines(
+    daily: pd.DataFrame, baseline_rows: Iterable[Mapping[str, Any]] | None
+) -> pd.Series:
+    """All of each state's articles over the selected days, about anything.
+
+    historical_daily only has a row when some hazard is active, so filtering to one hazard first
+    would drop the quiet days from the denominator. The baseline table has every day; without it,
+    take one baseline per state and day from rows of any hazard.
+    """
+    baseline = _state_only(_frame(baseline_rows or []))
+    if baseline.empty:
+        baseline = daily.drop_duplicates(["state", "coverage_date"])
+    if baseline.empty:
+        return pd.Series(dtype="Float64")
+    return (
+        baseline.assign(baseline=_baseline(baseline)).groupby("state")["baseline"].sum(min_count=1)
+    )
 
 
 def has_high_confidence(rows: Iterable[Mapping[str, Any]]) -> bool:
@@ -84,33 +106,71 @@ def hazards(rows: Iterable[Mapping[str, Any]]) -> list[str]:
     return sorted({row["disaster_type"] for row in rows})
 
 
+def untagged_hazards(
+    daily_rows: Iterable[Mapping[str, Any]], *, high_confidence: bool = False
+) -> list[str]:
+    """Hazards with no tagged articles anywhere in the rows.
+
+    GDELT rarely or never emits some themes (THUNDERSTORM_WIND, hail, lightning in July 2025),
+    so their zero counts measure the tagging, not the news. Comparing them would drag the
+    typical ratio to 0.
+    """
+    frame = _state_only(_frame(daily_rows))
+    if frame.empty:
+        return []
+    articles, _, _ = _articles(frame, high_confidence)
+    totals = articles.groupby(frame["disaster_type"]).sum(min_count=1)
+    return sorted(totals[totals == 0].index)
+
+
+def day_status(daily_rows: Iterable[Mapping[str, Any]]) -> dict[str, int]:
+    """How many of the loaded days had all, some or none of GDELT's 96 GKG files."""
+    frame = _frame(daily_rows)
+    if frame.empty:
+        return {"complete": 0, "partial": 0, "missing": 0}
+    files = frame.groupby("coverage_date")["gkg_files_received"].max().fillna(0)
+    return {
+        "complete": int((files >= 96).sum()),
+        "partial": int(((files > 0) & (files < 96)).sum()),
+        "missing": int((files == 0).sum()),
+    }
+
+
 def state_gap_table(
-    daily_rows: Iterable[Mapping[str, Any]], hazard: str, *, high_confidence: bool = False
+    daily_rows: Iterable[Mapping[str, Any]],
+    hazard: str,
+    *,
+    high_confidence: bool = False,
+    baseline_rows: Iterable[Mapping[str, Any]] | None = None,
 ) -> pd.DataFrame:
-    """One row per state: coverage for a hazard next to what NOAA recorded."""
+    """One row per state: coverage for a hazard next to what NOAA recorded.
+
+    baseline_rows are the historical_baseline rows for the same dates; see _state_baselines.
+    """
     frame = _state_only(_frame(daily_rows))
     if frame.empty:
         return pd.DataFrame(columns=GAP_COLUMNS)
+    baselines = _state_baselines(frame, baseline_rows)
     frame = frame[frame["disaster_type"] == hazard]
     if frame.empty:
         return pd.DataFrame(columns=GAP_COLUMNS)
 
-    articles, partial = _articles(frame, high_confidence)
+    articles, partial, missing = _articles(frame, high_confidence)
     damage = frame["property_damage_usd"].astype("Float64").fillna(0) + frame[
         "crop_damage_usd"
     ].astype("Float64").fillna(0)
     frame = frame.assign(
         articles=articles,
         partial=partial,
-        baseline=_baseline(frame),
+        missing=missing,
         damage_usd=damage,
     )
     table = (
         frame.groupby("state")
         .agg(
             articles=("articles", lambda s: s.sum(min_count=1)),
-            baseline=("baseline", lambda s: s.sum(min_count=1)),
             partial_days=("partial", "sum"),
+            missing_days=("missing", "sum"),
             noaa_events=("noaa_event_count", "sum"),
             deaths=("deaths", lambda s: s.sum(min_count=1)),
             injuries=("injuries", lambda s: s.sum(min_count=1)),
@@ -118,6 +178,7 @@ def state_gap_table(
         )
         .reset_index()
     )
+    table["baseline"] = table["state"].map(baselines).astype("Float64")
     table["share"] = table["articles"] / table["baseline"].where(table["baseline"] > 0)
     table["impact"] = table["deaths"].astype("Float64").fillna(0) + (
         table["damage_usd"] / DAMAGE_PER_IMPACT_USD
@@ -132,27 +193,34 @@ def coverage_gaps(
     """Every state and hazard with NOAA impact, scored against the typical disaster in range.
 
     coverage_index is articles per unit of impact divided by the median of that ratio across
-    all state-hazard pairs: 1 is typical, 0.1 is ten times less coverage than typical.
+    all state-hazard pairs: 1 is typical, 0.1 is ten times less coverage than typical. Pairs
+    with a day of no GKG files would compare a partial count with the full harm, so they get no
+    index and stay out of the median. When the median is 0 no pair gets an index. Hazards GDELT
+    never tagged in the rows are left out (see untagged_hazards).
     """
     rows = list(daily_rows)
+    untagged = set(untagged_hazards(rows, high_confidence=high_confidence))
     frames = [
         state_gap_table(rows, hazard, high_confidence=high_confidence).assign(disaster_type=hazard)
         for hazard in hazards(rows)
+        if hazard not in untagged
     ]
     columns = [*GAP_COLUMNS, "disaster_type", "state_name", "typical", "coverage_index"]
     frames = [frame for frame in frames if not frame.empty]
     if not frames:
         return pd.DataFrame(columns=columns)
     gaps = pd.concat(frames, ignore_index=True)
-    gaps = gaps[(gaps["impact"] > 0) & gaps["articles"].notna()].copy()
+    gaps = gaps[gaps["impact"] > 0].copy()
     if gaps.empty:
         return pd.DataFrame(columns=columns)
     gaps["state_name"] = gaps["state"].map(STATE_NAMES).fillna(gaps["state"])
-    typical = float(gaps["articles_per_impact"].median())
+    observed = (gaps["missing_days"] == 0) & gaps["articles"].notna()
+    typical = float(gaps.loc[observed, "articles_per_impact"].median())
     gaps["typical"] = typical
     gaps["coverage_index"] = (
         gaps["articles_per_impact"].astype(float) / typical if typical > 0 else float("nan")
     )
+    gaps.loc[~observed, "coverage_index"] = float("nan")
     return gaps[columns].sort_values("coverage_index", ignore_index=True)
 
 
@@ -190,7 +258,7 @@ def followup_curve(
     if frame.empty:
         return lags.assign(articles=float("nan"), baseline=float("nan"), share=float("nan"))
 
-    articles, _ = _articles(frame, high_confidence)
+    articles, _, _ = _articles(frame, high_confidence)
     frame = frame.assign(articles=articles, baseline=_baseline(frame))
     curve = lags.merge(
         frame[["coverage_lag_days", "coverage_date", "articles", "baseline"]],

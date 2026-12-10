@@ -35,6 +35,8 @@ MUTED = "#898781"
 RULE = "#e1e0d9"
 NEUTRAL = "#f0efec"
 NO_DATA = "#ffffff"
+NO_HARM = "#dcdad3"
+UNOBSERVED = "#a9a69d"
 LESS = "#eb6834"
 MORE = "#6250d6"
 ACCENT = "#0f9a7e"
@@ -92,6 +94,18 @@ def load_daily(start: date, end: date) -> list[dict]:
 
 
 @st.cache_data(ttl=600)
+def load_baseline(start: date, end: date) -> list[dict]:
+    with postgres.connect_postgres() as connection:
+        return postgres.read_historical_baseline(connection, start, end)
+
+
+@st.cache_data(ttl=600)
+def load_source() -> str | None:
+    with postgres.connect_postgres() as connection:
+        return postgres.read_metadata(connection, "historical_source")
+
+
+@st.cache_data(ttl=600)
 def load_followup(start: date, end: date) -> list[dict]:
     with postgres.connect_postgres() as connection:
         return postgres.read_historical_followup(connection, start, end)
@@ -110,12 +124,16 @@ def load_scores(start: date, end: date) -> list[dict]:
 
 
 def hazard_label(hazard: str) -> str:
+    if hazard == "unmapped_gdelt":
+        return "other (GDELT tag with no NOAA match)"
     return hazard.replace("_", " ")
 
 
-def gap_phrase(index: float) -> str:
+def gap_phrase(index: float, impact: float = 0, missing_days: int = 0) -> str:
+    if missing_days:
+        return f"no news data for {missing_days:.0f} day{'s' if missing_days > 1 else ''}"
     if pd.isna(index):
-        return "no NOAA impact"
+        return "gap not computable" if impact > 0 else "no NOAA impact"
     if index == 0:
         return "no coverage at all"
     if 0.9 <= index <= 1.1:
@@ -173,6 +191,34 @@ def date_range(picked: tuple[date, ...]) -> tuple[date, date]:
     return picked if len(picked) == 2 else (picked[0], picked[0])
 
 
+def gap_phrases(frame: pd.DataFrame) -> pd.Series:
+    return pd.Series(
+        [
+            gap_phrase(index, impact, missing)
+            for index, impact, missing in zip(
+                frame["coverage_index"], frame["impact"], frame["missing_days"], strict=True
+            )
+        ],
+        index=frame.index,
+        dtype=object,
+    )
+
+
+def data_status(bounds: tuple[date, date], source_name: str | None, days: dict[str, int]) -> str:
+    """One line on what is loaded: real or synthetic, which dates, how complete."""
+    kind = {
+        None: "Unknown source",
+        "synthetic": "Synthetic sample data (made up)",
+    }.get(source_name, "Real data from a batch run")
+    first, last = bounds
+    status = f"{days['complete']} complete days"
+    if days["partial"]:
+        status += f", {days['partial']} with some GKG files missing"
+    if days["missing"]:
+        status += f", {days['missing']} with no news data"
+    return f"{kind} · {first:%b} {first.day} to {last:%b} {last.day}, {last.year} loaded · {status}"
+
+
 st.title("News coverage of US disasters")
 st.markdown(
     '<p class="dek">How much news coverage US natural disasters received, next to the deaths '
@@ -182,6 +228,12 @@ st.markdown(
 
 try:
     bounds = load_bounds()
+    if bounds is not None:
+        st.markdown(
+            f'<p class="source">'
+            f"{data_status(bounds, load_source(), dd.day_status(load_daily(*bounds)))}</p>",
+            unsafe_allow_html=True,
+        )
 except (psycopg.OperationalError, KeyError) as error:
     st.error(f"Can't reach the serving database ({error}). {SETUP_HINT}")
     st.stop()
@@ -231,8 +283,13 @@ with gap_tab:
                 key="gap_confidence",
             )
 
+        baseline_rows = load_baseline(start, end)
         table = (
-            dd.state_gap_table(daily, hazard, high_confidence=high_confidence) if hazard else None
+            dd.state_gap_table(
+                daily, hazard, high_confidence=high_confidence, baseline_rows=baseline_rows
+            )
+            if hazard
+            else None
         )
         if table is None or table.empty:
             st.info("No coverage rows for these filters.")
@@ -244,11 +301,39 @@ with gap_tab:
                 how="left",
             )
             table["state_name"] = table["state"].map(dd.STATE_NAMES).fillna(table["state"])
-            table["gap"] = table["coverage_index"].map(gap_phrase)
+            table["gap"] = gap_phrases(table)
+            # A median of 0 articles per unit of harm leaves nothing to compare against.
+            typical = float(gaps["typical"].iloc[0]) if not gaps.empty else float("nan")
+            index_ok = typical > 0
+            # Without the baseline table, the denominator only has days with some hazard row.
+            share_note = (
+                ""
+                if baseline_rows
+                else " The baseline counts only days with some disaster row, not every day."
+            )
 
-            metric_label = st.radio("Color states by", list(METRICS), horizontal=True, key="metric")
+            metric_label = st.radio(
+                "Color states by",
+                list(METRICS),
+                index=0 if index_ok else 1,
+                horizontal=True,
+                key="metric",
+            )
             metric = METRICS[metric_label]
             period = f"{start:%b} {start.day} to {end:%b} {end.day}, {end.year}"
+            if not index_ok and not gaps.empty:
+                st.caption(
+                    "The typical disaster in these dates got no coverage at all, so the gap "
+                    "relative to typical can't be computed. Raw articles and harm are shown."
+                )
+            untagged = dd.untagged_hazards(daily, high_confidence=high_confidence)
+            if untagged:
+                st.caption(
+                    "Left out of the coverage gap: "
+                    + ", ".join(hazard_label(value) for value in untagged)
+                    + ". GDELT tagged no articles for them anywhere in these dates, so their "
+                    "zeros say nothing about the news."
+                )
 
             # The map: one disaster type, states colored by the chosen measure.
             hazard_name = hazard_label(hazard)
@@ -257,8 +342,10 @@ with gap_tab:
                 headline(
                     f"Coverage gap by state: {hazard_name}, {period}",
                     "Each state's articles per unit of harm, compared with the typical disaster "
-                    "in these dates. Orange is less coverage than typical, purple is more, and "
-                    "white states had no recorded deaths or damage. Hover a state for its numbers.",
+                    "in these dates. Orange is less coverage than typical and purple is more. "
+                    "Light gray states had no recorded deaths or damage, dark gray states had "
+                    "harm but no comparable count, and white states have no rows. Hover a "
+                    "state for its numbers.",
                 )
                 map_rows = scored.assign(
                     color=scored["coverage_index"].clip(0.1, 10).map(math.log10)
@@ -271,9 +358,12 @@ with gap_tab:
                 color, scale, range_color = "color", ACCENT_SCALE, None
                 headline(
                     f"{metric_label} by state: {hazard_name}, {period}",
-                    "Articles counted"
-                    if metric == "articles"
-                    else "Disaster articles as a share of all of the state's news",
+                    (
+                        "Articles counted."
+                        if metric == "articles"
+                        else "Disaster articles as a share of all of the state's news." + share_note
+                    )
+                    + " Dark gray states are missing news data; white states have no rows.",
                 )
 
             figure = px.choropleth(
@@ -286,13 +376,35 @@ with gap_tab:
                 range_color=range_color,
                 custom_data=["state_name", "gap", "articles", "deaths", "damage_usd", "share"],
             )
-            figure.update_traces(
-                marker_line_color="white",
-                marker_line_width=1,
-                hovertemplate="<b>%{customdata[0]}</b><br>%{customdata[1]}<br>"
+            hover = (
+                "<b>%{customdata[0]}</b><br>%{customdata[1]}<br>"
                 "%{customdata[2]:,.0f} articles · %{customdata[5]:.2%} of the state's news<br>"
-                "%{customdata[3]:,.0f} deaths · $%{customdata[4]:,.0f} damage<extra></extra>",
+                "%{customdata[3]:,.0f} deaths · $%{customdata[4]:,.0f} damage<extra></extra>"
             )
+            figure.update_traces(
+                marker_line_color="white", marker_line_width=1, hovertemplate=hover
+            )
+            # States with rows but no color: no recorded harm, or news data missing.
+            unscored = table[~table["state"].isin(map_rows["state"])]
+            no_harm = (unscored["impact"] <= 0) & (unscored["missing_days"] == 0)
+            for shade, rows in ((NO_HARM, unscored[no_harm]), (UNOBSERVED, unscored[~no_harm])):
+                if rows.empty:
+                    continue
+                figure.add_trace(
+                    go.Choropleth(
+                        locations=rows["state"],
+                        locationmode="USA-states",
+                        z=[0] * len(rows),
+                        colorscale=[(0, shade), (1, shade)],
+                        showscale=False,
+                        marker_line_color="white",
+                        marker_line_width=1,
+                        customdata=rows[
+                            ["state_name", "gap", "articles", "deaths", "damage_usd", "share"]
+                        ],
+                        hovertemplate=hover,
+                    )
+                )
             colorbar = {"thickness": 10, "len": 0.6, "outlinewidth": 0, "title": ""}
             if metric == "coverage_index":
                 colorbar |= {"tickvals": list(GAP_TICKS), "ticktext": list(GAP_TICKS.values())}
@@ -309,13 +421,22 @@ with gap_tab:
                     "Some days are missing GKG files; those days count only the articles "
                     "that arrived."
                 )
+            if table["missing_days"].sum():
+                st.caption(
+                    "Some days have no GKG files at all, so their articles are unknown. Those "
+                    "states get no coverage gap; see the Missing days column below."
+                )
 
             # Every disaster at once, ranked from least to most covered for its toll.
+            scatter_gaps = gaps
+            picked_types = sorted(gaps["disaster_type"].unique())
+            unindexed = int(gaps["coverage_index"].isna().sum()) if index_ok else 0
+            gaps = gaps[gaps["coverage_index"].notna()]
             if not gaps.empty:
                 headline(
                     f"Coverage gap for each disaster, {period}",
                     "Each state and disaster type with recorded harm, against the typical ratio "
-                    f"of {gaps['typical'].iloc[0]:.0f} articles per death or $10 million of "
+                    f"of {typical:.0f} articles per death or $10 million of "
                     "damage. Use the controls to narrow or reorder the list.",
                 )
                 types_column, order_column, count_column = st.columns(
@@ -348,7 +469,7 @@ with gap_tab:
                 ).head(shown)
                 ranked = ranked.assign(
                     label=ranked["state_name"] + " " + ranked["disaster_type"].map(hazard_label),
-                    gap=ranked["coverage_index"].map(gap_phrase),
+                    gap=gap_phrases(ranked),
                 )
                 index = ranked["coverage_index"].clip(lower=0.05)
                 colors = [LESS if value < 1 else MORE for value in index]
@@ -402,35 +523,54 @@ with gap_tab:
                 st.plotly_chart(figure, width="stretch", config=CHART_CONFIG)
                 if shown < len(gaps):
                     st.caption(f"Showing {shown} of {len(gaps)} disasters.")
+            if unindexed:
+                st.caption(
+                    f"{unindexed} disaster{'s are' if unindexed > 1 else ' is'} left out because "
+                    "some of their days have no news data."
+                )
 
-                # The same comparison as a scatter, with the typical ratio drawn as a line.
+            # The same comparison as a scatter, with the typical ratio drawn as a line. Raw
+            # counts stay visible even when the typical ratio is 0 and there is no line.
+            points = scatter_gaps[
+                (scatter_gaps["missing_days"] == 0)
+                & scatter_gaps["articles"].notna()
+                & scatter_gaps["disaster_type"].isin(picked_types)
+            ]
+            if not points.empty:
                 headline(
                     "Articles against harm",
                     "Each dot is one state and disaster type. The dashed line is the typical "
                     "ratio of articles to harm; dots below it got less coverage than typical. "
-                    "Drag to zoom, double-click to reset.",
+                    "Drag to zoom, double-click to reset."
+                    if index_ok
+                    else "Each dot is one state and disaster type. Dots with no articles sit "
+                    "on the bottom line. Drag to zoom, double-click to reset.",
                 )
                 label_points = st.toggle("Label every point", key="label_points")
-                typical = float(gaps["typical"].iloc[0])
-                span = [gaps["impact"].min() / 1.5, gaps["impact"].max() * 1.5]
-                points = gaps.assign(
-                    label=gaps["state_name"] + " " + gaps["disaster_type"].map(hazard_label),
-                    gap=gaps["coverage_index"].map(gap_phrase),
+                span = [points["impact"].min() / 1.5, points["impact"].max() * 1.5]
+                points = points.assign(
+                    label=points["state_name"] + " " + points["disaster_type"].map(hazard_label),
+                    gap=gap_phrases(points),
                     color=[
-                        LESS if value < 0.5 else MORE if value > 2 else MUTED
-                        for value in gaps["coverage_index"]
+                        MUTED if pd.isna(value) else LESS if value < 0.5 else MORE if value > 2
+                        else MUTED
+                        for value in points["coverage_index"]
                     ],
-                    articles=gaps["articles"].astype(float).clip(lower=1),
-                )
-                figure = go.Figure(
-                    go.Scatter(
-                        x=span,
-                        y=[value * typical for value in span],
-                        mode="lines",
-                        line={"color": MUTED, "width": 1, "dash": "dash"},
-                        hoverinfo="skip",
+                    raw_articles=points["articles"].astype(float),
+                    # The log axis can't show 0, so those dots sit at 1; hover shows the true 0.
+                    articles=points["articles"].astype(float).clip(lower=1),
+                )  # fmt: skip
+                figure = go.Figure()
+                if index_ok:
+                    figure.add_trace(
+                        go.Scatter(
+                            x=span,
+                            y=[value * typical for value in span],
+                            mode="lines",
+                            line={"color": MUTED, "width": 1, "dash": "dash"},
+                            hoverinfo="skip",
+                        )
                     )
-                )
                 figure.add_trace(
                     go.Scatter(
                         x=points["impact"],
@@ -441,9 +581,9 @@ with gap_tab:
                             "color": points["color"],
                             "line": {"color": "white", "width": 2},
                         },
-                        customdata=points[["label", "gap", "deaths", "damage_usd"]],
+                        customdata=points[["label", "gap", "deaths", "damage_usd", "raw_articles"]],
                         hovertemplate="<b>%{customdata[0]}</b><br>%{customdata[1]}<br>"
-                        "%{y:,.0f} articles · %{customdata[2]:,.0f} deaths · "
+                        "%{customdata[4]:,.0f} articles · %{customdata[2]:,.0f} deaths · "
                         "$%{customdata[3]:,.0f} damage<extra></extra>",
                     )
                 )
@@ -453,10 +593,12 @@ with gap_tab:
                         text=row["label"], showarrow=False, yshift=14,
                         font={"size": 12, "color": INK},
                     )  # fmt: skip
-                figure.add_annotation(
-                    x=math.log10(span[1]), y=math.log10(span[1] * typical), text="Typical",
-                    showarrow=False, xanchor="right", yshift=10, font={"color": MUTED, "size": 12},
-                )  # fmt: skip
+                if index_ok:
+                    figure.add_annotation(
+                        x=math.log10(span[1]), y=math.log10(span[1] * typical), text="Typical",
+                        showarrow=False, xanchor="right", yshift=10,
+                        font={"color": MUTED, "size": 12},
+                    )  # fmt: skip
                 style(figure, 440)
                 figure.update_xaxes(
                     type="log", dtick=1, title="Harm (deaths + $10 million damage units)"
@@ -469,7 +611,7 @@ with gap_tab:
                 st.dataframe(
                     table[
                         ["state_name", "articles", "share", "deaths", "damage_usd", "noaa_events",
-                         "coverage_index", "partial_days"]
+                         "coverage_index", "partial_days", "missing_days"]
                     ],
                     hide_index=True,
                     width="stretch",
@@ -484,6 +626,7 @@ with gap_tab:
                             "Coverage vs. typical", format="%.2f×"
                         ),
                         "partial_days": st.column_config.NumberColumn("Partial days", format="%d"),
+                        "missing_days": st.column_config.NumberColumn("Missing days", format="%d"),
                     },
                 )  # fmt: skip
 
@@ -721,6 +864,9 @@ GLOSSARY = {
     f"follows coverage for {FOLLOWUP_DAYS} days after it.",
     "Partial day": "A day when some of GDELT's 96 quarter-hour files never arrived. Those days "
     "count only the articles that did arrive, so they run low.",
+    "Missing day": "A day with none of GDELT's files, so its articles are unknown, not zero. A "
+    "disaster with a missing day gets no coverage gap, since its harm would be compared with "
+    "an incomplete count.",
     "High-confidence articles": "Articles whose disaster tag scored 0.6 or more in the tag "
     "audit, which drops tags that are mostly noise (the audit found ICE mostly tags "
     "non-disaster stories). "

@@ -126,6 +126,9 @@ of a rerun still replace stale rows. Direct `load-historical` calls may omit bot
 ad-hoc loads, but then only the range present in the data is replaced. The shared loader streams
 rows in batches and replaces both tables in one transaction. Daily rows are replaced by coverage
 date; follow-ups by **event-start date**, preserving other onsets whose follow-up windows overlap.
+When the run has a `baseline/` output (every article per state and day, about anything), it replaces
+`historical_baseline` over the daily range; runs from before that output existed leave it empty, and
+the dashboard says its share of news covers only days with some disaster row.
 Explicit date bounds also remove stale rows when the new result is empty. A failed second table
 rolls back both writes. This loader only replaces historical tables, never live counts or scores.
 
@@ -216,8 +219,23 @@ make dashboard
 ```
 
 The seed writes July 5–24, 2025 historical rows and the last six hours of live windows. The numbers
-are made up, and the script refuses to run against a non-local database. Loading a real batch run with
-`make load-batch` over the same dates replaces the synthetic historical rows. The pure data shaping
+are made up, and the script refuses to run against a non-local database. A line under the title says
+whether the loaded data is synthetic or a real batch run, which dates are loaded, and how many days
+had all of GDELT's files.
+
+Load real data into a **fresh** database. `make load-batch` only replaces the dates it loads, so over
+seeded data it would leave the seed's other dates and its synthetic live windows and scores in place.
+`make down` keeps the database volume; `docker compose down -v` deletes it:
+
+```bash
+docker compose down -v           # deletes the local database, including any seeded rows
+make up
+make load-batch ARGS="--input <run-directory> --start 2025-07-05 --end 2025-07-19"
+make dashboard
+```
+
+For the July 5–19, 2025 sample, follow-up days after July 19 (out to August 2) have no news data
+and show as gaps on the timeline. The pure data shaping
 lives in `serving/dashboard_data.py` and is unit tested; `tests/test_dashboard_app.py` renders the
 app with stubbed reads, so it needs no database.
 

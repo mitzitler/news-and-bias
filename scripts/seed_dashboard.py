@@ -16,9 +16,11 @@ from news_and_bias.config import FOLLOWUP_DAYS
 from news_and_bias.serving.postgres import (
     connect_postgres,
     initialize_postgres,
+    replace_historical_baseline,
     replace_historical_coverage,
     upsert_coverage_scores,
     upsert_live_coverage,
+    write_metadata,
 )
 
 FIRST_DAY = date(2025, 7, 5)
@@ -146,6 +148,30 @@ def historical_rows(rng: random.Random) -> tuple[list[dict], list[dict]]:
     return daily, followup
 
 
+def baseline_rows(rng: random.Random) -> list[dict]:
+    """Every article in each state and day, about anything, as the batch baseline output has."""
+    rows = []
+    for state, baseline in BASELINE.items():
+        for day in _days():
+            counts = _counts(rng, day, baseline, 0)
+            rows.append(
+                {
+                    "state": state,
+                    "coverage_date": day,
+                    **{
+                        column: counts[column]
+                        for column in (
+                            "baseline_article_count",
+                            "observed_baseline_article_count",
+                            "gkg_files_received",
+                            "gkg_day_complete",
+                        )
+                    },
+                }
+            )
+    return rows
+
+
 def live_rows(rng: random.Random, now: datetime, hours: int = 6) -> list[dict]:
     end = now.replace(minute=now.minute - now.minute % 15, second=0, microsecond=0)
     rows = []
@@ -221,6 +247,13 @@ def main() -> None:
             daily_range=(FIRST_DAY, LAST_DAY),
             followup_range=(FIRST_DAY, LAST_DAY),
         )
+        replace_historical_baseline(
+            connection,
+            baseline_rows(random.Random(3)),
+            start_date=FIRST_DAY,
+            end_date=LAST_DAY,
+        )
+        write_metadata(connection, "historical_source", "synthetic")
         upsert_live_coverage(connection, live)
         scores = (
             upsert_coverage_scores(connection, score_rows(rng, live)) if args.with_scores else 0

@@ -185,10 +185,38 @@ def serving_columns(rows: DataFrame, county_names: DataFrame, *, followup: bool)
     )
 
 
-def write_coverage_outputs(daily: list[DataFrame], followup: list[DataFrame], output: str) -> None:
+def baseline_columns(baseline: DataFrame, archive_days: DataFrame) -> DataFrame:
+    """Every state (or county) and day with news, so shares can divide by all of its articles."""
+    if "county_fips" not in baseline.columns:
+        baseline = baseline.withColumn("county_fips", F.lit(None).cast("string"))
+    rows = baseline.join(archive_days, "coverage_date", "left").fillna(
+        0, subset=["gkg_files_received"]
+    )
+    complete = F.col("gkg_files_received") == SLOTS_PER_DAY
+    return rows.select(
+        "state",
+        "county_fips",
+        "coverage_date",
+        F.when(complete, F.col("observed_total_article_count")).alias("baseline_article_count"),
+        F.col("observed_total_article_count").alias("observed_baseline_article_count"),
+        F.col("gkg_files_received").cast("int").alias("gkg_files_received"),
+        complete.alias("gkg_day_complete"),
+    )
+
+
+def write_coverage_outputs(
+    daily: list[DataFrame],
+    followup: list[DataFrame],
+    output: str,
+    baseline: list[DataFrame] | None = None,
+) -> None:
     """Write each combined geography table once into a fresh run directory."""
     daily[0].unionByName(daily[1]).write.mode("errorifexists").parquet(f"{output}/daily")
     followup[0].unionByName(followup[1]).write.mode("errorifexists").parquet(f"{output}/followup")
+    if baseline:
+        baseline[0].unionByName(baseline[1]).write.mode("errorifexists").parquet(
+            f"{output}/baseline"
+        )
 
 
 def main() -> None:
@@ -214,7 +242,7 @@ def main() -> None:
         articles = spark.read.parquet(f"{root}/clean/gdelt_disasters").where(followup)
         archive_days = spark.read.parquet(f"{root}/clean/gdelt_days").where(followup)
         output = f"{root}/curated/disaster_coverage/{start}_{end}/run-{uuid4().hex}"
-        daily_outputs, followup_outputs, cached = [], [], []
+        daily_outputs, followup_outputs, baseline_outputs, cached = [], [], [], []
         for county in (False, True):
             noaa = aggregate_noaa(events.where(recent), county=county).cache()
             news = aggregate_disaster_news(articles, county=county).cache()
@@ -233,7 +261,8 @@ def main() -> None:
             )
             daily_outputs.append(serving_columns(daily, county_names, followup=False))
             followup_outputs.append(serving_columns(timeline, county_names, followup=True))
-        write_coverage_outputs(daily_outputs, followup_outputs, output)
+            baseline_outputs.append(baseline_columns(baseline.where(selected), archive_days))
+        write_coverage_outputs(daily_outputs, followup_outputs, output, baseline_outputs)
         for frame in cached:
             frame.unpersist()
         print(f"Daily coverage and event follow-up written to {output}")
