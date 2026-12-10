@@ -54,9 +54,15 @@ def extract_source_host(source_name: str | None, url: str | None) -> str | None:
 
 
 def default_checkpoint_location() -> str:
-    return os.getenv("SPARK_CHECKPOINT_DIR") or str(
-        Path(data_root()) / "checkpoints" / "gdelt_stream"
-    )
+    """Default checkpoint path under DATA_ROOT, keeping URI schemes such as hdfs:// intact."""
+    explicit = os.getenv("SPARK_CHECKPOINT_DIR")
+    if explicit:
+        return explicit
+    root = data_root()
+    if "://" in root:
+        # pathlib collapses "//" and would turn hdfs://host/... into hdfs:/host/...
+        return f"{root.rstrip('/')}/checkpoints/gdelt_stream"
+    return str(Path(root) / "checkpoints" / "gdelt_stream")
 
 
 def default_kafka_package() -> str:
@@ -143,35 +149,39 @@ def aggregate_live_windows(
     disasters_udf = F.udf(extract_disaster_types, T.ArrayType(T.StringType(), False))
     source_host_udf = F.udf(extract_source_host, T.StringType())
 
-    enriched = (
-        messages_df.withColumn("source_host", source_host_udf("source_name", "url"))
-        .filter(F.col("source_host").isNotNull())
-        .withColumn("states", states_udf("locations"))
-        .filter(F.size("states") > 0)
-    )
-    deduped = enriched.withWatermark("seen_at_utc", watermark_delay)
-    if deduped.isStreaming:
-        deduped = deduped.dropDuplicatesWithinWatermark(["gkg_record_id"])
-    else:
-        deduped = deduped.dropDuplicates(["gkg_record_id"])
-
-    exploded = (
-        deduped.withColumn("disaster_types", disasters_udf("themes"))
-        .withColumn(
-            "metric_types",
-            F.array_union(F.array(F.lit(BASELINE_METRIC)), F.col("disaster_types")),
-        )
-        .withColumn("state", F.explode("states"))
-        .withColumn("disaster_type", F.explode("metric_types"))
-    )
-
     window_spec = (
         F.window("seen_at_utc", window_duration, slide_duration)
         if slide_duration
         else F.window("seen_at_utc", window_duration)
     )
+    exploded = (
+        messages_df.withWatermark("seen_at_utc", watermark_delay)
+        .withColumn("article_url", F.trim(F.col("url")))
+        .withColumn("source_host", source_host_udf("source_name", "article_url"))
+        .filter(F.col("source_host").isNotNull())
+        .withColumn("states", states_udf("locations"))
+        .filter(F.size("states") > 0)
+        .withColumn("disaster_types", disasters_udf("themes"))
+        .withColumn(
+            "metric_types",
+            F.array_union(F.array(F.lit(BASELINE_METRIC)), F.col("disaster_types")),
+        )
+        .withColumn("window", window_spec)
+        # The window column inherits the event-time watermark; keep only one event-time column.
+        .drop("seen_at_utc")
+        .withColumn("state", F.explode("states"))
+        .withColumn("disaster_type", F.explode("metric_types"))
+    )
+
+    # Count each article URL once per (window, state, hazard), matching the batch layer's
+    # count_distinct(article_url). Deduplicating after the explode keeps the union of
+    # hazards/states when GDELT emits several records (different IDs) for one URL.
+    # "window" is the watermarked event-time column, so in streaming the dedup state for a
+    # window is evicted together with that window's aggregation state.
+    deduped = exploded.dropDuplicates(["window", "state", "disaster_type", "article_url"])
+
     return (
-        exploded.groupBy(window_spec, F.col("state"), F.col("disaster_type"))
+        deduped.groupBy(F.col("window"), F.col("state"), F.col("disaster_type"))
         .agg(
             F.count(F.lit(1)).alias("observed_article_count"),
             F.approx_count_distinct("source_host").alias("observed_source_count"),

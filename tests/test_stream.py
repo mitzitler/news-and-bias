@@ -31,8 +31,11 @@ def _gkg_payload(
     locations: str,
     *,
     source_name: str = "example.com",
-    url: str = "https://www.example.com/story",
+    url: str | None = None,
 ) -> str:
+    # Distinct records default to distinct article URLs; pass url= to share one.
+    if url is None:
+        url = f"https://www.example.com/story/{record_id.strip()}"
     return json.dumps(
         {
             "gkg_record_id": record_id,
@@ -527,3 +530,103 @@ def test_live_coverage_utc_midnight_window_date(tmp_path, local_spark, isolated_
     assert rows[0]["observed_article_count"] == 1
     assert rows[0]["baseline_article_count"] == 2
     assert rows[0]["observed_source_count"] == 1
+
+
+def _same_url_payloads() -> list[str]:
+    tx_loc = "2#Texas, United States#US#USTX##31.1#-97.6#TX#33"
+    ca_loc = "3#California, United States#US#USCA##36.7#-119.4#CA#10"
+    shared_url = "https://news.example.org/flood-story"
+    return [
+        # Two GKG records (different IDs) for one article URL, both tagged flood in TX.
+        _gkg_payload(
+            "u1", "2025-12-02T01:02:00+00:00", "NATURAL_DISASTER_FLOOD", tx_loc, url=shared_url
+        ),
+        _gkg_payload(
+            "u2",
+            "2025-12-02T01:03:00+00:00",
+            "NATURAL_DISASTER_FLOOD",
+            tx_loc,
+            url=f"  {shared_url} ",
+        ),
+        # A third record for the same URL with different annotations (wildfire, TX + CA):
+        # its hazards and states must still be counted, but the URL only once per bucket.
+        _gkg_payload(
+            "u3",
+            "2025-12-02T01:04:00+00:00",
+            "NATURAL_DISASTER_WILDFIRE",
+            f"{tx_loc};{ca_loc}",
+            url=shared_url,
+        ),
+        # One unrelated TX article in the same window.
+        _gkg_payload(
+            "u4",
+            "2025-12-02T01:05:00+00:00",
+            "TAX_FNCACT",
+            tx_loc,
+            url="https://other.example.org/budget",
+        ),
+    ]
+
+
+_SAME_URL_EXPECTED = {
+    ("TX", "__BASELINE__"): 2,
+    ("TX", "flood"): 1,
+    ("TX", "wildfire"): 1,
+    ("CA", "__BASELINE__"): 1,
+    ("CA", "wildfire"): 1,
+}
+
+
+def test_same_url_different_ids_counted_once_like_batch(local_spark) -> None:
+    raw_df = local_spark.createDataFrame([(line,) for line in _same_url_payloads()], ["value"])
+    agg = aggregate_live_windows(parse_kafka_messages(raw_df)).collect()
+    counts = {(row.state, row.disaster_type): row.observed_article_count for row in agg}
+    assert counts == _SAME_URL_EXPECTED
+
+
+def test_same_url_different_ids_counted_once_in_streaming(tmp_path, local_spark) -> None:
+    input_dir = tmp_path / "kafka_json"
+    input_dir.mkdir()
+    lines = _same_url_payloads()
+    # Split across two micro-batches so dedup state must persist in the checkpoint.
+    (input_dir / "batch1.txt").write_text("\n".join(lines[:1]) + "\n", encoding="utf-8")
+    collected: dict[tuple[str, str], int] = {}
+
+    def run_available_now() -> None:
+        raw_stream = local_spark.readStream.text(str(input_dir))
+        query = (
+            aggregate_live_windows(parse_kafka_messages(raw_stream))
+            .writeStream.outputMode("update")
+            .option("checkpointLocation", str(tmp_path / "checkpoint"))
+            .foreachBatch(
+                lambda df, _bid: collected.update(
+                    {(r.state, r.disaster_type): r.observed_article_count for r in df.collect()}
+                )
+            )
+            .trigger(availableNow=True)
+            .start()
+        )
+        query.awaitTermination()
+
+    run_available_now()
+    (input_dir / "batch2.txt").write_text("\n".join(lines[1:]) + "\n", encoding="utf-8")
+    run_available_now()
+    assert collected == _SAME_URL_EXPECTED
+
+
+@pytest.mark.parametrize(
+    ("root", "expected"),
+    [
+        ("hdfs://namenode:8020/news", "hdfs://namenode:8020/news/checkpoints/gdelt_stream"),
+        ("gs://bucket/news/", "gs://bucket/news/checkpoints/gdelt_stream"),
+        ("./data", "data/checkpoints/gdelt_stream"),
+    ],
+)
+def test_default_checkpoint_location_preserves_uri_schemes(monkeypatch, root, expected) -> None:
+    from news_and_bias.stream.handler import default_checkpoint_location
+
+    monkeypatch.delenv("SPARK_CHECKPOINT_DIR", raising=False)
+    monkeypatch.setenv("DATA_ROOT", root)
+    assert default_checkpoint_location() == expected
+    monkeypatch.setenv("SPARK_CHECKPOINT_DIR", "/explicit/ckpt")
+    assert default_checkpoint_location() == "/explicit/ckpt"
