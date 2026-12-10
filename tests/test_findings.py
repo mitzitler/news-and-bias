@@ -3,7 +3,12 @@ from datetime import date, timedelta
 import pytest
 from pyspark.sql import SparkSession
 
-from news_and_bias.batch.findings import bounded_records, eligible_followups, period_summary
+from news_and_bias.batch.findings import (
+    archive_calendar,
+    bounded_records,
+    eligible_followups,
+    period_summary,
+)
 
 
 @pytest.fixture(scope="module")
@@ -101,3 +106,17 @@ def test_followups_require_every_lag_and_positive_baselines(spark):
 def test_report_export_refuses_unbounded_table(spark):
     with pytest.raises(ValueError, match="exceeds 1"):
         bounded_records(spark.range(2), limit=1)
+
+
+def test_archive_calendar_includes_entirely_missing_dates(spark):
+    day = date(2025, 7, 1)
+    days = spark.createDataFrame(
+        [(day + timedelta(days=1), 87), (day + timedelta(days=2), 96)],
+        "coverage_date date, gkg_files_received int",
+    )
+    rows = archive_calendar(days, day, day + timedelta(days=2)).collect()
+    assert [(r.coverage_date, r.gkg_files_received) for r in rows] == [
+        (day, 0),
+        (day + timedelta(days=1), 87),
+        (day + timedelta(days=2), 96),
+    ]

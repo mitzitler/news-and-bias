@@ -1,0 +1,28 @@
+{
+  "pipeline_base_commit": "923d01a5016cdb809adb27450b6b4e55e4298b09",
+  "machine": "Apple M1 Pro; 16 GiB RAM; 8 logical CPUs; macOS 26.5.1",
+  "measurement_date": "2026-12-10",
+  "noaa_file": "StormEvents_details-ftp_v1.0_d2025_c20261119.csv.gz",
+  "noaa_sha256": "dfa4627401446932774886035c4921f339ca74fe69d505bed319751553d739b9",
+  "noaa_url": "https://www.ncei.noaa.gov/pub/data/swdi/stormevents/csvfiles/StormEvents_details-ftp_v1.0_d2025_c20261119.csv.gz",
+  "gdelt_url_pattern": "https://data.gdeltproject.org/gdeltv2/YYYYMMDDHHMMSS.gkg.csv.zip",
+  "raw_archive_files": 4215,
+  "raw_archive_bytes": 22124530695,
+  "gkg_member_uncompressed_bytes_from_zip_metadata": 68437115359,
+  "source_sha256": {
+    "src/news_and_bias/batch/clean.py": "03edd78054e8b4b0ec2da6af1db476733652503c995be1c8a89a3eddaec42694",
+    "src/news_and_bias/batch/join.py": "5daa208b7f110b3236be494618fb62c643f18b21465243365545680db21e6ef7",
+    "src/news_and_bias/parsing.py": "67b79a4e7022de2ce8c9572739ab8512528a089844b0f68f0eb822b7886bd503",
+    "src/news_and_bias/hazards.py": "c94e896ad1c1b21de9a83865f105a436fcbe748b04d3d3cbcdf2365ea0c386ae",
+    "src/news_and_bias/batch/findings.py": "c80b71cf6de30fffa21682dfc01063404980a49d5e3ea8eb37eb8de2367dd140"
+  },
+  "measurement_notes": [
+    "Each timing is one sequential local run, with two Spark execution threads, 4g heap and eight shuffle partitions.",
+    "Each clean stage also processes the same annual NOAA input.",
+    "OS caches and other system activity are uncontrolled; no full-year or cluster speedup claim.",
+    "The dirty flags reflect report-development changes while timings ran; clean.py, join.py and parsing.py match the cited pipeline base.",
+    "Raw downloads reuse 1,440 prior July 5-19 archives. Download time is not a fresh-ingestion benchmark.",
+    "105 archive slots (July 1: 96; July 2: 9) returned HTTP 404 after retry. No missing news counts were synthesized.",
+    "ZIP member sizes are metadata totals, not measured memory use. Raw files are not committed."
+  ]
+}

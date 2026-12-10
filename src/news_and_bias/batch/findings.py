@@ -21,6 +21,18 @@ def complete_dates(days: DataFrame, start: date, end: date) -> DataFrame:
     )
 
 
+def archive_calendar(days: DataFrame, start: date, end: date) -> DataFrame:
+    """Include wholly absent dates, which are not present in archive_counts output."""
+    calendar = days.sparkSession.range((end - start).days + 1).select(
+        F.date_add(F.lit(start), F.col("id").cast("int")).alias("coverage_date")
+    )
+    return (
+        calendar.join(days, "coverage_date", "left")
+        .fillna(0, subset=["gkg_files_received"])
+        .orderBy("coverage_date")
+    )
+
+
 def period_summary(
     daily: DataFrame, baseline: DataFrame, days: DataFrame, start: date, end: date
 ) -> DataFrame:
@@ -124,19 +136,40 @@ def main():
         .getOrCreate()
     )
     try:
+        for table in ("daily", "followup"):
+            marker = spark._jvm.org.apache.hadoop.fs.Path(f"{args.input}/{table}/_SUCCESS")
+            filesystem = marker.getFileSystem(spark._jsc.hadoopConfiguration())
+            if not filesystem.exists(marker):
+                raise ValueError(f"Incomplete {table} output: missing _SUCCESS")
         daily = spark.read.parquet(f"{args.input}/daily")
         followup = spark.read.parquet(f"{args.input}/followup")
         baseline = spark.read.parquet(f"{args.clean_root}/gdelt_baseline")
         days = spark.read.parquet(f"{args.clean_root}/gdelt_days")
         articles = spark.read.parquet(f"{args.clean_root}/gdelt_disasters")
         quality = spark.read.parquet(f"{args.clean_root}/noaa_quality")
-        period = period_summary(daily, baseline, days, args.start, args.end)
+        period = period_summary(daily, baseline, days, args.start, args.end).cache()
         complete = complete_dates(days, args.start, args.end)
         eligible = eligible_followups(followup, args.start, args.end).cache()
         keys = ["state", "disaster_type", "event_start_date"]
         state_followup = followup.filter(
             F.col("county_fips").isNull() & F.col("event_start_date").between(args.start, args.end)
         )
+        for table, frame, temporal in (
+            ("daily", daily, ["coverage_date"]),
+            ("followup", followup, ["event_start_date", "coverage_date"]),
+        ):
+            key = ["state", "county_fips", "disaster_type", *temporal]
+            if frame.groupBy(*key).count().filter("count > 1").limit(1).count():
+                raise ValueError(f"Duplicate {table} keys")
+            selection_date = "coverage_date" if table == "daily" else "event_start_date"
+            if frame.filter(~F.col(selection_date).between(args.start, args.end)).limit(1).count():
+                raise ValueError(f"{table} contains rows outside the requested selection")
+            if (
+                frame.filter(~F.col("gkg_day_complete") & F.col("article_count").isNotNull())
+                .limit(1)
+                .count()
+            ):
+                raise ValueError(f"{table} has complete news counts on an incomplete archive date")
         # Repeated/overlapping cohorts are not independent disasters or unique article totals.
         curves = (
             eligible.withColumn("share", F.col("article_count") / F.col("baseline_article_count"))
@@ -192,16 +225,23 @@ def main():
             .limit(1)
             .count()
             > 0,
+            "validation": (
+                "Both _SUCCESS markers present; unique keys; selected range; "
+                "missing-count semantics"
+            ),
         }
         args.output.mkdir(parents=True, exist_ok=False)
         for name, value in {
             "summary": summary,
             "state_hazard": bounded_records(period),
             "followup_curves": bounded_records(curves),
-            "archive_days": bounded_records(days.orderBy("coverage_date")),
+            "archive_days": bounded_records(
+                archive_calendar(days, args.start, args.end + timedelta(days=FOLLOWUP_DAYS))
+            ),
         }.items():
             (args.output / f"{name}.json").write_text(json.dumps(value, indent=2) + "\n")
         eligible.unpersist()
+        period.unpersist()
         print(json.dumps(summary, indent=2))
     finally:
         spark.stop()
