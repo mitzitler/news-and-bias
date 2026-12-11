@@ -98,8 +98,12 @@ from datetime import timedelta
 
 onset = date(2025, 7, 5)
 window = read_historical_followup(
-    connection, onset, onset + timedelta(days=14), state="TX",
-    event_start_date=onset, disaster_type="flood",
+    connection,
+    onset,
+    onset + timedelta(days=14),
+    state="TX",
+    event_start_date=onset,
+    disaster_type="flood",
 )
 ```
 
