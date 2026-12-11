@@ -94,7 +94,7 @@ Decide as a team:
 Outputs: a training table for `train.py` and historical aggregates for the serving store.
 
 ### `batch/train.py`: batch layer, step 3
-A Poisson GLM predicts a state-day's disaster `article_count` from NOAA damage, deaths, injuries and event count, the hazard, the state, and baseline news volume. Coverage below the prediction is the "lack of coverage" signal. Saved to `DATA_ROOT/models/<version>/` so the streaming job loads the newest one with `load_latest_model()`; live rows have no NOAA record yet, so they score with zero impact (expected coverage from volume, state and hazard alone).
+A Poisson GLM predicts a state-day's disaster `article_count` from NOAA damage, deaths, injuries and event count, the hazard, the state, and baseline news volume. Coverage below the prediction is the "lack of coverage" signal. Saved to `DATA_ROOT/models/<version>/` so the streaming job loads the newest one with `load_latest_model(spark)`; live rows have no NOAA record yet, so they score with zero impact (expected coverage from volume, state and hazard alone).
 
 ### `serving/postgres.py`
 Writes aggregates to Postgres and reads them for the dashboard. Both layers write here: historical aggregates from `join.py`, live aggregates from the streaming job.

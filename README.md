@@ -160,9 +160,11 @@ make train ARGS="--target high_confidence_article_count"   # once Bundle 8 fills
 Each model goes to `DATA_ROOT/models/<UTC timestamp>/` with `metadata.json` (features,
 coefficients, training range, and holdout RMSE and Poisson deviance next to a flat
 share-of-baseline guess). The metadata file is written last, so `load_latest_model()` skips
-interrupted runs. The stream job can call `load_latest_model()` and
-`score_coverage(model, rows, source="live", model_version=...)` to produce `coverage_scores`
-rows. Live rows have no NOAA record yet, so they are scored as zero impact; partial-day live
+interrupted runs. Model files are read and written through Hadoop's FileSystem, so
+`DATA_ROOT` can be local, `hdfs://` or `gs://`. The stream job can call
+`load_latest_model(spark)` and `score_coverage(model, rows, source="live", model_version=...)`
+to produce `coverage_scores` rows. Historical scores report the complete-day count as
+`observed_article_count`, which stays null for incomplete days. Live rows have no NOAA record yet, so they are scored as zero impact; partial-day live
 counts should be compared against the share of the day elapsed.
 
 ### Verified sample (December 6)

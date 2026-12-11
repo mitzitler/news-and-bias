@@ -19,7 +19,6 @@ import sys
 from argparse import ArgumentParser
 from collections.abc import Sequence
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 from pyspark.ml import Pipeline, PipelineModel
@@ -57,6 +56,49 @@ MODEL_DIR = "model"
 
 def models_root(root: str | None = None) -> str:
     return f"{root or data_root()}/models"
+
+
+# File checks go through Hadoop's FileSystem, so DATA_ROOT can be local, hdfs:// or gs://.
+def _hadoop_path(spark: SparkSession, path: str):
+    return spark._jvm.org.apache.hadoop.fs.Path(path)
+
+
+def _filesystem(spark: SparkSession, path: str):
+    return _hadoop_path(spark, path).getFileSystem(spark._jsc.hadoopConfiguration())
+
+
+def _exists(spark: SparkSession, path: str) -> bool:
+    return bool(_filesystem(spark, path).exists(_hadoop_path(spark, path)))
+
+
+def _directories(spark: SparkSession, path: str) -> list[tuple[str, int]]:
+    """(path, modification time in ms) of each subdirectory; empty when path is missing."""
+    if not _exists(spark, path):
+        return []
+    return [
+        (status.getPath().toString(), int(status.getModificationTime()))
+        for status in _filesystem(spark, path).listStatus(_hadoop_path(spark, path))
+        if status.isDirectory()
+    ]
+
+
+def _write_text(spark: SparkSession, path: str, text: str) -> None:
+    """Write via a temporary file and rename, so readers never see a half-written file."""
+    filesystem = _filesystem(spark, path)
+    temporary = _hadoop_path(spark, f"{path}.tmp")
+    stream = filesystem.create(temporary, True)
+    try:
+        stream.write(bytearray(text.encode("utf-8")))
+    finally:
+        stream.close()
+    final = _hadoop_path(spark, path)
+    filesystem.delete(final, False)
+    if not filesystem.rename(temporary, final):
+        raise OSError(f"Could not move {path}.tmp into place")
+
+
+def _read_text(spark: SparkSession, path: str) -> str:
+    return "\n".join(row.value for row in spark.read.text(path, wholetext=True).collect())
 
 
 def add_features(rows: DataFrame) -> DataFrame:
@@ -212,61 +254,69 @@ def train_model(
         "in_sample_metrics": in_sample,
         "sources": list(sources),
     }
-    _write_metadata(output, metadata)
+    _write_text(
+        daily.sparkSession,
+        f"{output}/{METADATA_FILE}",
+        json.dumps(metadata, indent=2, default=str) + "\n",
+    )
     return output, model, metadata
 
 
-def _write_metadata(output: str, metadata: dict[str, Any]) -> None:
-    path = Path(output.removeprefix("file:")) / METADATA_FILE
-    temporary = path.with_suffix(".json.tmp")
-    temporary.write_text(json.dumps(metadata, indent=2, default=str) + "\n")
-    temporary.replace(path)
-
-
-def latest_model_dir(root: str | None = None) -> str | None:
+def latest_model_dir(spark: SparkSession, root: str | None = None) -> str | None:
     """Newest complete model directory (one with metadata.json), or None."""
-    base = Path(models_root(root).removeprefix("file:"))
-    if not base.is_dir():
-        return None
-    complete = sorted(
-        child.name
-        for child in base.iterdir()
-        if child.is_dir() and (child / METADATA_FILE).is_file()
-    )
-    return str(base / complete[-1]) if complete else None
+    complete = [
+        path
+        for path, _ in _directories(spark, models_root(root))
+        if _exists(spark, f"{path}/{METADATA_FILE}")
+    ]
+    # Versions are UTC timestamps, so the greatest name is the newest model.
+    return max(complete, key=lambda path: path.rstrip("/").rsplit("/", 1)[-1]) if complete else None
 
 
-def load_model(model_dir: str) -> tuple[PipelineModel, dict[str, Any]]:
-    metadata = json.loads((Path(model_dir) / METADATA_FILE).read_text())
+def load_model(spark: SparkSession, model_dir: str) -> tuple[PipelineModel, dict[str, Any]]:
+    metadata = json.loads(_read_text(spark, f"{model_dir}/{METADATA_FILE}"))
     return PipelineModel.load(f"{model_dir}/{MODEL_DIR}"), metadata
 
 
-def load_latest_model(root: str | None = None) -> tuple[PipelineModel, dict[str, Any]]:
+def load_latest_model(
+    spark: SparkSession, root: str | None = None
+) -> tuple[PipelineModel, dict[str, Any]]:
     """Used by the stream job to score live state-days with the newest batch model."""
-    model_dir = latest_model_dir(root)
+    model_dir = latest_model_dir(spark, root)
     if model_dir is None:
         raise FileNotFoundError(f"No trained model under {models_root(root)}; run make train")
-    return load_model(model_dir)
+    return load_model(spark, model_dir)
 
 
 def score_coverage(
-    model: PipelineModel, rows: DataFrame, *, source: str, model_version: str
+    model: PipelineModel,
+    rows: DataFrame,
+    *,
+    source: str,
+    model_version: str,
+    target: str = "article_count",
 ) -> DataFrame:
     """Return rows shaped for ``coverage_scores``; rows without a baseline are not scored.
 
-    ``observed_article_count`` is the complete-day ``article_count`` when present, otherwise
-    the row's observed (possibly partial-day) count.
+    The prediction is a full-day count of ``target``. Historical rows report that same
+    complete-day column as ``observed_article_count`` (null for incomplete days, so a partial
+    day is never read as under-covered). Live rows report their running window count.
     """
     if source not in ("historical", "live"):
         raise ValueError("source must be 'historical' or 'live'")
-    for column in ("county_fips", "county_name"):
-        if column not in rows.columns:
-            rows = rows.withColumn(column, F.lit(None).cast("string"))
-    observed = (
-        F.coalesce(F.col("article_count"), F.col("observed_article_count"))
-        if "article_count" in rows.columns
-        else F.col("observed_article_count")
+    if target not in TARGETS:
+        raise ValueError(f"target must be one of {', '.join(TARGETS)}")
+    observed_column = (
+        target if source == "historical" or target != "article_count" else "observed_article_count"
     )
+    for column, kind in (
+        ("county_fips", "string"),
+        ("county_name", "string"),
+        (observed_column, "long"),
+    ):
+        if column not in rows.columns:
+            rows = rows.withColumn(column, F.lit(None).cast(kind))
+    observed = F.col(observed_column)
     eligible = add_features(rows.where(F.col("baseline_article_count").isNotNull()))
     return model.transform(eligible).select(
         "state",
@@ -282,21 +332,20 @@ def score_coverage(
     )
 
 
-def discover_runs(root: str | None = None) -> list[str]:
+def discover_runs(spark: SparkSession, root: str | None = None) -> list[str]:
     """Newest complete run directory per batch date range, oldest first, so later runs win."""
-    base = Path(f"{root or data_root()}/curated/disaster_coverage".removeprefix("file:"))
-    if not base.is_dir():
-        return []
     runs = []
-    for date_range in sorted(child for child in base.iterdir() if child.is_dir()):
+    for date_range, _ in _directories(spark, f"{root or data_root()}/curated/disaster_coverage"):
         complete = [
-            run
-            for run in date_range.glob("run-*")
-            if (run / "daily" / "_SUCCESS").is_file() and (run / "followup" / "_SUCCESS").is_file()
+            (path, modified)
+            for path, modified in _directories(spark, date_range)
+            if path.rstrip("/").rsplit("/", 1)[-1].startswith("run-")
+            and _exists(spark, f"{path}/daily/_SUCCESS")
+            and _exists(spark, f"{path}/followup/_SUCCESS")
         ]
         if complete:
-            runs.append(max(complete, key=lambda run: run.stat().st_mtime))
-    return [str(run) for run in sorted(runs, key=lambda run: run.stat().st_mtime)]
+            runs.append(max(complete, key=lambda run: run[1]))
+    return [path for path, _ in sorted(runs, key=lambda run: run[1])]
 
 
 def read_daily(spark: SparkSession, runs: Sequence[str]) -> DataFrame:
@@ -305,8 +354,7 @@ def read_daily(spark: SparkSession, runs: Sequence[str]) -> DataFrame:
         raise ValueError("No batch runs to train on")
     frames = []
     for order, run in enumerate(runs):
-        marker = Path(f"{run.rstrip('/')}/daily/_SUCCESS".removeprefix("file:"))
-        if not marker.is_file():
+        if not _exists(spark, f"{run.rstrip('/')}/daily/_SUCCESS"):
             raise ValueError(f"Incomplete daily output (missing _SUCCESS): {run}")
         frames.append(
             spark.read.parquet(f"{run.rstrip('/')}/daily").withColumn("_run_order", F.lit(order))
@@ -360,9 +408,6 @@ def main() -> None:
     if not 0 <= args.test_fraction < 1:
         parser.error("--test-fraction must be in [0, 1)")
     root = data_root()
-    runs = args.inputs or discover_runs(root)
-    if not runs:
-        parser.error(f"No complete batch runs under {root}/curated/disaster_coverage; pass --input")
 
     os.environ.setdefault("PYSPARK_PYTHON", sys.executable)
     os.environ.setdefault("PYSPARK_DRIVER_PYTHON", sys.executable)
@@ -372,6 +417,11 @@ def main() -> None:
         .getOrCreate()
     )
     try:
+        runs = args.inputs or discover_runs(spark, root)
+        if not runs:
+            raise SystemExit(
+                f"No complete batch runs under {root}/curated/disaster_coverage; pass --input"
+            )
         daily = read_daily(spark, runs).cache()
         output, model, metadata = train_model(
             daily,
@@ -395,6 +445,7 @@ def main() -> None:
                 daily.where(F.col("county_fips").isNull()),
                 source="historical",
                 model_version=metadata["version"],
+                target=args.target,
             )
             with connect_postgres() as connection:
                 written = upsert_coverage_scores(

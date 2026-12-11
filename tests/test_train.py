@@ -121,8 +121,8 @@ def test_train_save_load_and_score(spark, tmp_path):
 
     # A directory without metadata.json is an interrupted run and is skipped.
     (models / "29990101T000000Z").mkdir()
-    assert latest_model_dir(str(tmp_path)).endswith("20251201T000000Z")
-    loaded, loaded_metadata = load_latest_model(str(tmp_path))
+    assert latest_model_dir(spark, str(tmp_path)).endswith("20251201T000000Z")
+    loaded, loaded_metadata = load_latest_model(spark, str(tmp_path))
     assert loaded_metadata["version"] == "20251201T000000Z"
 
     day = date(2025, 9, 1)
@@ -160,6 +160,24 @@ def test_train_save_load_and_score(spark, tmp_path):
         .collect()
     )
     assert high > low
+
+    # Historical scores report the complete-day target, so a partial day is never "missing".
+    partial = spark.createDataFrame(
+        [("TX", None, None, day, "flood", False, 0, None, None, None, None, 4, None, 5_000, 2)],
+        DAILY_SCHEMA,
+    )
+    [historical] = score_coverage(model, partial, source="historical", model_version="v").collect()
+    assert historical.observed_article_count is None
+    [high_confidence] = score_coverage(
+        model,
+        partial,
+        source="historical",
+        model_version="v",
+        target="high_confidence_article_count",
+    ).collect()
+    assert high_confidence.observed_article_count == 2
+    with pytest.raises(ValueError, match="target"):
+        score_coverage(model, partial, source="live", model_version="v", target="deaths")
     with pytest.raises(ValueError, match="source"):
         score_coverage(model, damaged, source="batch", model_version="v")
 
@@ -191,8 +209,14 @@ def test_discover_and_read_runs_prefer_newest(spark, tmp_path):
     incomplete = base / "2025-07-07_2025-07-07/run-c/daily"
     incomplete.mkdir(parents=True)
 
-    runs = discover_runs(str(tmp_path))
-    assert runs == [old, new]
+    runs = discover_runs(spark, str(tmp_path))
+    assert [run.rsplit("/", 2)[-2:] for run in runs] == [
+        old.rsplit("/", 2)[-2:],
+        new.rsplit("/", 2)[-2:],
+    ]
+    assert discover_runs(spark, str(tmp_path / "missing")) == []
+    # A URI root (as with hdfs:// or gs://) goes through Hadoop's FileSystem, not local paths.
+    assert len(discover_runs(spark, f"file://{tmp_path}")) == 2
     rows = read_daily(spark, runs).collect()
     assert [row.article_count for row in rows] == [2]
     with pytest.raises(ValueError, match="_SUCCESS"):
