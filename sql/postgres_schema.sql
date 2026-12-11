@@ -133,6 +133,30 @@ CREATE TABLE IF NOT EXISTS coverage_scores (
 CREATE INDEX IF NOT EXISTS coverage_scores_by_date
     ON coverage_scores (coverage_date DESC, state, disaster_type);
 
+-- disaster_type stores the lowercase hazards.py key, so "Flood" can never sit beside "flood".
+-- Added by name so rerunning this file on an existing database adds it once.
+DO $$
+DECLARE
+    table_name TEXT;
+BEGIN
+    FOREACH table_name IN ARRAY ARRAY[
+        'historical_daily', 'historical_followup', 'live_coverage', 'coverage_scores'
+    ] LOOP
+        IF NOT EXISTS (
+            SELECT 1 FROM pg_constraint
+            WHERE conrelid = to_regclass(table_name)
+              AND conname = table_name || '_disaster_type_lowercase'
+        ) THEN
+            EXECUTE format(
+                'ALTER TABLE %I ADD CONSTRAINT %I CHECK (disaster_type = lower(disaster_type))',
+                table_name,
+                table_name || '_disaster_type_lowercase'
+            );
+        END IF;
+    END LOOP;
+END
+$$;
+
 -- Query one geography view, never add county detail to its overlapping state totals.
 CREATE OR REPLACE VIEW historical_daily_state AS
     SELECT *, 'state'::text AS geography_level FROM historical_daily WHERE county_fips IS NULL;
