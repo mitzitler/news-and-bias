@@ -630,3 +630,112 @@ def test_default_checkpoint_location_preserves_uri_schemes(monkeypatch, root, ex
     assert default_checkpoint_location() == expected
     monkeypatch.setenv("SPARK_CHECKPOINT_DIR", "/explicit/ckpt")
     assert default_checkpoint_location() == "/explicit/ckpt"
+
+
+_TX_LOC = "2#Texas, United States#US#USTX##31.1#-97.6#TX#33"
+
+
+def _run_to_postgres(local_spark, input_dir, checkpoint_dir, dsn, schema_name):
+    baseline_cache: dict = {}
+
+    def run() -> None:
+        query = (
+            aggregate_live_windows(
+                parse_kafka_messages(local_spark.readStream.text(str(input_dir)))
+            )
+            .writeStream.outputMode("update")
+            .option("checkpointLocation", str(checkpoint_dir))
+            .foreachBatch(
+                lambda df, bid: write_live_batch(
+                    df,
+                    bid,
+                    postgres_dsn=dsn,
+                    schema_name=schema_name,
+                    baseline_cache=baseline_cache,
+                )
+            )
+            .trigger(availableNow=True)
+            .start()
+        )
+        query.awaitTermination()
+
+    return run
+
+
+def _tx_rows(dsn, schema_name, day):
+    with connect_postgres(dsn) as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                sql.SQL("SET LOCAL search_path TO {}").format(sql.Identifier(schema_name))
+            )
+        return {
+            row["disaster_type"]: (row["observed_article_count"], row["baseline_article_count"])
+            for row in read_live_coverage(connection, day, day, state="TX")
+        }
+
+
+@pytest.mark.parametrize("use_cache", [True, False])
+def test_hazard_only_update_keeps_window_baseline(
+    tmp_path, local_spark, isolated_pg_schema, use_cache
+) -> None:
+    """Siva's PR 7 repro: a new hazard tag on a known URL must not NULL the baseline."""
+    dsn, schema_name = isolated_pg_schema
+    input_dir = tmp_path / "in"
+    input_dir.mkdir()
+    flood = "NATURAL_DISASTER_FLOOD"
+    (input_dir / "batch1.txt").write_text(
+        "\n".join(
+            [
+                _gkg_payload("a", "2025-12-02T01:02:00+00:00", flood, _TX_LOC, url="https://x.org/a"),
+                _gkg_payload("b", "2025-12-02T01:03:00+00:00", "TAX_FNCACT", _TX_LOC,
+                             url="https://x.org/b"),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )  # fmt: skip
+    run = _run_to_postgres(local_spark, input_dir, tmp_path / "ckpt", dsn, schema_name)
+    run()
+    day = date(2025, 12, 2)
+    assert _tx_rows(dsn, schema_name, day) == {"flood": (1, 2)}
+
+    # Batch 2: a new GKG ID for URL b, now tagged flood and wildfire. Only hazard rows change.
+    (input_dir / "batch2.txt").write_text(
+        _gkg_payload(
+            "b2",
+            "2025-12-02T01:06:00+00:00",
+            f"{flood};NATURAL_DISASTER_WILDFIRE",
+            _TX_LOC,
+            url="https://x.org/b",
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    if not use_cache:
+        # A restarted stream has an empty cache and must recover the baseline from Postgres.
+        run = _run_to_postgres(local_spark, input_dir, tmp_path / "ckpt", dsn, schema_name)
+    run()
+    assert _tx_rows(dsn, schema_name, day) == {"flood": (2, 2), "wildfire": (1, 2)}
+
+
+def test_url_fragments_count_as_one_article_like_batch(local_spark) -> None:
+    """Siva's PR 7 repro: #one and #two are the same article, as in parse_gkg_article."""
+    from news_and_bias.stream.handler import normalize_article_url
+
+    assert normalize_article_url(" https://example.org/flood#one ") == "https://example.org/flood"
+    assert normalize_article_url("") is None and normalize_article_url(None) is None
+    flood = "NATURAL_DISASTER_FLOOD"
+    lines = [
+        _gkg_payload("f1", "2025-12-02T01:02:00+00:00", flood, _TX_LOC,
+                     url="https://example.org/flood#one"),
+        _gkg_payload("f2", "2025-12-02T01:03:00+00:00", flood, _TX_LOC,
+                     url="https://example.org/flood#two"),
+        _gkg_payload("o1", "2025-12-02T01:04:00+00:00", "TAX_FNCACT", _TX_LOC,
+                     url="https://example.org/other"),
+    ]  # fmt: skip
+    raw_df = local_spark.createDataFrame([(line,) for line in lines], ["value"])
+    counts = {
+        (row.state, row.disaster_type): row.observed_article_count
+        for row in aggregate_live_windows(parse_kafka_messages(raw_df)).collect()
+    }
+    assert counts == {("TX", "flood"): 1, ("TX", "__BASELINE__"): 2}

@@ -3,9 +3,9 @@
 import os
 import sys
 from argparse import ArgumentParser
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urldefrag, urlsplit
 
 import pyspark
 from psycopg import sql
@@ -35,6 +35,20 @@ def extract_us_states(locations: str | None) -> list[str]:
     if not locations:
         return []
     return sorted(us_states(locations))
+
+
+def normalize_article_url(url: str | None) -> str | None:
+    """Article identity used for deduplication, matching the batch parser.
+
+    ``parse_gkg_article`` strips whitespace and drops the ``#fragment``, so
+    ``.../flood#one`` and ``.../flood#two`` are one article in both layers.
+    """
+    if not url:
+        return None
+    try:
+        return urldefrag(url.strip()).url or None
+    except ValueError:
+        return None
 
 
 def extract_source_host(source_name: str | None, url: str | None) -> str | None:
@@ -148,6 +162,7 @@ def aggregate_live_windows(
     states_udf = F.udf(extract_us_states, T.ArrayType(T.StringType(), False))
     disasters_udf = F.udf(extract_disaster_types, T.ArrayType(T.StringType(), False))
     source_host_udf = F.udf(extract_source_host, T.StringType())
+    article_url_udf = F.udf(normalize_article_url, T.StringType())
 
     window_spec = (
         F.window("seen_at_utc", window_duration, slide_duration)
@@ -156,7 +171,7 @@ def aggregate_live_windows(
     )
     exploded = (
         messages_df.withWatermark("seen_at_utc", watermark_delay)
-        .withColumn("article_url", F.trim(F.col("url")))
+        .withColumn("article_url", article_url_udf("url"))
         .withColumn("source_host", source_host_udf("source_name", "article_url"))
         .filter(F.col("source_host").isNotNull())
         .withColumn("states", states_udf("locations"))
@@ -217,6 +232,29 @@ def _build_live_row(row, baseline_by_key: dict[tuple[str, datetime, datetime], i
     }
 
 
+WindowKey = tuple[str, datetime, datetime]
+# Cached baselines are kept this long past the newest window seen, well past the watermark.
+BASELINE_CACHE_RETENTION = timedelta(days=2)
+
+
+def _stored_baselines(connection, keys: set[WindowKey]) -> dict[WindowKey, int]:
+    """Baselines already in Postgres for these state windows, from any hazard row."""
+    found: dict[WindowKey, int] = {}
+    with connection.cursor() as cursor:
+        for state, window_start, window_end in keys:
+            cursor.execute(
+                "SELECT max(baseline_article_count) AS baseline FROM live_coverage "
+                "WHERE state = %s AND county_fips IS NULL AND coverage_date = %s "
+                "AND window_start = %s AND window_end = %s",
+                (state, window_start.date(), window_start, window_end),
+            )
+            row = cursor.fetchone()
+            value = row["baseline"] if isinstance(row, dict) else (row[0] if row else None)
+            if value is not None:
+                found[(state, window_start, window_end)] = int(value)
+    return found
+
+
 def write_live_batch(
     batch_df: DataFrame,
     _batch_id: int,
@@ -224,8 +262,15 @@ def write_live_batch(
     postgres_dsn: str | None = None,
     batch_size: int = 1000,
     schema_name: str | None = None,
+    baseline_cache: dict[WindowKey, int] | None = None,
 ) -> int:
-    """Persist one micro-batch of window counts to live_coverage via upsert_live_coverage."""
+    """Persist one micro-batch of window counts to live_coverage via upsert_live_coverage.
+
+    In update mode a micro-batch carries only the aggregates that changed. When a known URL
+    gains a hazard tag, the hazard row changes but the window's baseline does not, so the batch
+    has no baseline row. The baseline then comes from ``baseline_cache`` (baselines this stream
+    already saw) or from rows already stored for that window, instead of overwriting it with NULL.
+    """
     if batch_size < 1:
         raise ValueError("batch_size must be positive")
     rows = batch_df.collect()
@@ -237,11 +282,14 @@ def write_live_batch(
         for row in rows
         if row.disaster_type == BASELINE_METRIC
     }
-    disaster_rows = [
-        _build_live_row(row, baseline_by_key)
-        for row in rows
-        if row.disaster_type != BASELINE_METRIC
-    ]
+    if baseline_cache is not None:
+        baseline_cache.update(baseline_by_key)
+        if baseline_cache:
+            cutoff = max(end for _, _, end in baseline_cache) - BASELINE_CACHE_RETENTION
+            for key in [key for key in baseline_cache if key[2] < cutoff]:
+                del baseline_cache[key]
+    known = {**(baseline_cache or {}), **baseline_by_key}
+    hazard_rows = [row for row in rows if row.disaster_type != BASELINE_METRIC]
 
     with connect_postgres(postgres_dsn) as connection:
         if schema_name:
@@ -249,6 +297,13 @@ def write_live_batch(
                 cursor.execute(
                     sql.SQL("SET LOCAL search_path TO {}").format(sql.Identifier(schema_name))
                 )
+        missing = {_window_key(row) for row in hazard_rows} - known.keys()
+        if missing:
+            recovered = _stored_baselines(connection, missing)
+            known.update(recovered)
+            if baseline_cache is not None:
+                baseline_cache.update(recovered)
+        disaster_rows = [_build_live_row(row, known) for row in hazard_rows]
         written = upsert_live_coverage(connection, disaster_rows, batch_size=batch_size)
         if baseline_by_key:
             # Refresh existing disaster rows if non-disaster baseline articles updated later.
@@ -323,6 +378,8 @@ def start_live_stream(
         slide_duration=slide_duration,
         watermark_delay=watermark_delay,
     )
+    # Baselines seen by this stream, for micro-batches that only update a hazard aggregate.
+    baseline_cache: dict[WindowKey, int] = {}
     writer = (
         aggregated.writeStream.outputMode("update")
         .option("checkpointLocation", checkpoint)
@@ -333,6 +390,7 @@ def start_live_stream(
                 postgres_dsn=postgres_dsn,
                 batch_size=batch_size,
                 schema_name=schema_name,
+                baseline_cache=baseline_cache,
             )
         )
     )
