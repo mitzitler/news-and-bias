@@ -141,6 +141,30 @@ The hazard crosswalk now includes CYCLONE, ERUPTION, TREMOR, and NOAA Volcanic A
 (also accepting Volcanic Ash). Rerun
 cleaning, joining, and loading to apply these corrections to existing data.
 
+### Coverage model
+
+`make train` fits a Poisson regression (log link, Spark ML) that predicts each state-day's
+`article_count` from NOAA property and crop damage, deaths, injuries, event count, whether a NOAA
+event of that hazard is in its 14-day window, the hazard, the state, and the day's baseline
+article volume. Only complete GKG days with a positive baseline are used, and county rows are
+left out so overlapping state and county totals never train together. Coverage well below the
+prediction is the "lack of coverage" signal.
+
+```bash
+make train                                      # newest complete run per batch date range
+make train ARGS="--input <run-dir> --input <run-dir>"
+make train ARGS="--score-postgres"              # also write historical scores to coverage_scores
+make train ARGS="--target high_confidence_article_count"   # once Bundle 8 fills that column
+```
+
+Each model goes to `DATA_ROOT/models/<UTC timestamp>/` with `metadata.json` (features,
+coefficients, training range, and holdout RMSE and Poisson deviance next to a flat
+share-of-baseline guess). The metadata file is written last, so `load_latest_model()` skips
+interrupted runs. The stream job can call `load_latest_model()` and
+`score_coverage(model, rows, source="live", model_version=...)` to produce `coverage_scores`
+rows. Live rows have no NOAA record yet, so they are scored as zero impact; partial-day live
+counts should be compared against the share of the day elapsed.
+
 ### Verified sample (December 6)
 
 Reprocessed the 1,440 July 5-19, 2025 GKG archives and the NOAA 2025 details archive, then joined

@@ -31,7 +31,7 @@ load-batch:  ## Load a complete batch range into the Bundle 1 serving tables
 	uv run python -m news_and_bias.serving.postgres load-historical --require-range $(ARGS)
 
 train:  ## Batch layer: train and save the model
-	uv run python -m news_and_bias.batch.train
+	uv run python -m news_and_bias.batch.train $(ARGS)
 
 dashboard:  ## Serving layer: run the Streamlit dashboard
 	uv run streamlit run dashboard/app.py
