@@ -15,7 +15,7 @@ All coverage count tables (`historical_daily`, `historical_followup`, `live_cove
 
 ## Explicit column contract
 
-Loaders do **not** rename, default, or silently drop unknown columns. Callers (including Batch v2's final `select`) must supply the stored column names below; unknown columns or missing required fields raise `ValueError`.
+Loaders do **not** rename columns or silently drop unknown ones. Callers (including Batch v2's final `select`) must supply the stored column names below; unknown columns or missing required fields raise `ValueError`. The one exception is the four columns marked "default" below (`within_noaa_window`, `noaa_event_count`, `noaa_event_types`, `gkg_day_complete`): when they are absent or `None`, the loader fills in their SQL default (`FALSE`, `0`, `'{}'`, `FALSE`) rather than failing.
 
 | Column | Type | `historical_daily` | `historical_followup` | `live_coverage` | `coverage_scores` |
 |---|---|---|---|---|---|
@@ -47,7 +47,7 @@ Loaders do **not** rename, default, or silently drop unknown columns. Callers (i
 | `model_version` | `TEXT` | — | — | — | required |
 | `predicted_article_count` | `NUMERIC(18, 4)` | — | — | — | required |
 
-`disaster_type` preserves the exact lowercase hazard key from `hazards.py` (for example `"flood"`, `"tornado"`, `"heat"`, `"unmapped_gdelt"`). Present-but-`None` values for defaulted columns (`within_noaa_window`, `noaa_event_count`, `noaa_event_types`, `gkg_day_complete`) are coerced to their SQL defaults instead of failing with `NOT NULL` errors.
+`disaster_type` preserves the exact lowercase hazard key from `hazards.py` (for example `"flood"`, `"tornado"`, `"heat"`, `"unmapped_gdelt"`). Every table has a `<table>_disaster_type_lowercase` CHECK, and the Python writers raise `ValueError` first, so `"Flood"` is rejected rather than stored beside `"flood"`. Rerun `make postgres-init` to add the CHECK to an existing database. Present-but-`None` values for defaulted columns (`within_noaa_window`, `noaa_event_count`, `noaa_event_types`, `gkg_day_complete`) are coerced to their SQL defaults instead of failing with `NOT NULL` errors.
 
 ## County geography
 
@@ -74,7 +74,9 @@ make postgres-init
 make load-historical ARGS="--input <printed-run-directory> --start 2025-07-05 --end 2025-07-06 --batch-size 1000"
 ```
 
-`load-historical` streams both `<input>/daily` and `<input>/followup` via `toLocalIterator()` inside **one single transaction** (with `--start`/`--end` optional, defaulting to inferred bounds). For `historical_daily`, `replace_historical_daily` deletes existing rows within the `coverage_date` range before inserting replacements; for `historical_followup`, `replace_historical_followup` deletes by `event_start_date` instead of `coverage_date` so follow-up windows from earlier event cohorts remain intact. If either table fails, the whole transaction rolls back.
+`load-historical` streams both `<input>/daily` and `<input>/followup` via `toLocalIterator()` in batches inside **one single transaction** (with `--start`/`--end` optional, defaulting to inferred bounds). For `historical_daily`, `replace_historical_daily` deletes existing rows within the `coverage_date` range before inserting replacements; for `historical_followup`, `replace_historical_followup` deletes by `event_start_date` instead of `coverage_date` so follow-up windows from earlier event cohorts remain intact. If either table fails, the whole transaction rolls back. Without `--start`/`--end`, the Python `replace_historical_*` helpers stream rows into a temporary staging table, read the date range from it, then replace that range, so a full-year load never has to fit in Python memory.
+
+With `--start`/`--end`, a row outside the range is an error by default. Add `--skip-outside-range` to reload only part of a larger output folder: daily rows are kept by `coverage_date` and follow-up rows by `event_start_date` within the range, and other dates in Postgres are untouched.
 
 ## Dashboard and stream calls
 
@@ -87,6 +89,18 @@ with connect_postgres() as connection:
     county_rows = read_historical_daily(
         connection, date(2025, 7, 5), date(2025, 7, 6), county_fips="48201"
     )
+```
+
+To pull one event's whole 15-day window, pass `event_start_date` (and usually `disaster_type`) to `read_historical_followup()`:
+
+```python
+from datetime import timedelta
+
+onset = date(2025, 7, 5)
+window = read_historical_followup(
+    connection, onset, onset + timedelta(days=14), state="TX",
+    event_start_date=onset, disaster_type="flood",
+)
 ```
 
 `read_historical_daily()`, `read_historical_followup()`, `read_live_coverage()`, and `read_coverage_scores()` accept `start_date`, `end_date`, `state`, `limit`, `county_fips`, and `geography`. Calls without a county filter return state rows by default so dashboards do not mix state totals with county counts. Use `geography="county"` for county rows or `geography="all"` to inspect both. Date bounds are inclusive. `limit` defaults to `None` (no truncation); if an explicit `limit` is supplied and more matching rows exist, the reader raises `ValueError` instead of silently truncating.

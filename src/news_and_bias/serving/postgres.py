@@ -181,6 +181,8 @@ def _prepare_row(table_name: str, row: Mapping[str, Any] | Any) -> tuple[Any, ..
         not isinstance(disaster_type, str) or not disaster_type.strip()
     ):
         raise ValueError("disaster_type must be a non-empty string")
+    if disaster_type is not None and disaster_type != disaster_type.lower():
+        raise ValueError(f"disaster_type must be a lowercase hazards.py key, got {disaster_type!r}")
 
     county_fips = values.get("county_fips")
     _validate_county(county_fips)
@@ -284,16 +286,41 @@ def _replace_historical_table(
                 written += len(prepared_batch)
         return written
 
-    prepared_rows = [_prepare_row(table_name, row) for row in rows]
-    if not prepared_rows:
-        return 0
-    min_date = min(row[date_index] for row in prepared_rows)
-    max_date = max(row[date_index] for row in prepared_rows)
+    # Without explicit bounds, stream rows into a temporary staging table in batches, read the
+    # range from it, then replace that range, so a large load never sits in Python memory.
+    staging = sql.Identifier(f"_staging_{table_name}")
+    column_list = sql.SQL(", ").join(map(sql.Identifier, columns))
+    written = 0
+    row_iterator = iter(rows)
     with connection.cursor() as cursor:
-        cursor.execute(delete_sql, (min_date, max_date))
-        for offset in range(0, len(prepared_rows), batch_size):
-            cursor.executemany(insert_sql, prepared_rows[offset : offset + batch_size])
-    return len(prepared_rows)
+        cursor.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(staging))
+        cursor.execute(
+            sql.SQL(
+                "CREATE TEMPORARY TABLE {} ON COMMIT DROP AS SELECT {} FROM {} WITH NO DATA"
+            ).format(staging, column_list, sql.Identifier(table_name))
+        )
+        stage_sql = sql.SQL("INSERT INTO {} ({}) VALUES ({})").format(
+            staging, column_list, sql.SQL(", ").join(sql.Placeholder() for _ in columns)
+        )
+        while batch := list(islice(row_iterator, batch_size)):
+            cursor.executemany(stage_sql, [_prepare_row(table_name, row) for row in batch])
+            written += len(batch)
+        if written:
+            cursor.execute(
+                sql.SQL("SELECT min({0}), max({0}) FROM {1}").format(
+                    sql.Identifier(range_column), staging
+                )
+            )
+            bounds = cursor.fetchone()
+            min_date, max_date = bounds.values() if isinstance(bounds, Mapping) else bounds
+            cursor.execute(delete_sql, (min_date, max_date))
+            cursor.execute(
+                sql.SQL("INSERT INTO {} ({}) SELECT {} FROM {}").format(
+                    sql.Identifier(table_name), column_list, column_list, staging
+                )
+            )
+        cursor.execute(sql.SQL("DROP TABLE {}").format(staging))
+    return written
 
 
 def replace_historical_daily(
@@ -389,6 +416,7 @@ def _read_coverage(
     limit: int | None,
     county_fips: str | None,
     geography: str | None,
+    equals: Mapping[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     if start_date > end_date:
         raise ValueError("start_date must be on or before end_date")
@@ -406,6 +434,10 @@ def _read_coverage(
     if state is not None:
         filters.append(sql.SQL(" AND state = %s"))
         params.append(state)
+    for column, value in (equals or {}).items():
+        if value is not None:
+            filters.append(sql.SQL(" AND {} = %s").format(sql.Identifier(column)))
+            params.append(value)
     if county_fips is not None:
         filters.append(sql.SQL(" AND county_fips = %s"))
         params.append(county_fips)
@@ -471,7 +503,14 @@ def read_historical_followup(
     *,
     county_fips: str | None = None,
     geography: str | None = None,
+    event_start_date: date | None = None,
+    disaster_type: str | None = None,
 ) -> list[dict[str, Any]]:
+    """Follow-up rows by coverage_date; add event_start_date (and disaster_type) for one event.
+
+    One event's whole window is ``start_date=event_start_date`` through
+    ``event_start_date + timedelta(days=FOLLOWUP_DAYS)``.
+    """
     return _read_coverage(
         connection,
         "historical_followup",
@@ -481,6 +520,7 @@ def read_historical_followup(
         limit,
         county_fips,
         geography,
+        {"event_start_date": event_start_date, "disaster_type": disaster_type},
     )
 
 
@@ -546,14 +586,21 @@ def load_historical_parquet(
     batch_size: int = 1000,
     start_date: date | None = None,
     end_date: date | None = None,
+    skip_outside_range: bool = False,
 ) -> tuple[int, int]:
-    """Stream daily and follow-up Parquet outputs into Postgres in one transaction."""
+    """Stream daily and follow-up Parquet outputs into Postgres in one transaction.
+
+    With explicit bounds, a row outside them raises unless ``skip_outside_range`` is set, which
+    reloads only that part of a larger output (daily by coverage_date, follow-up by onset).
+    """
     if batch_size < 1:
         raise ValueError("batch_size must be positive")
     if (start_date is None) != (end_date is None):
         raise ValueError("start_date and end_date must be provided together")
     if start_date is not None and start_date > end_date:
         raise ValueError("start_date must be on or before end_date")
+    if skip_outside_range and start_date is None:
+        raise ValueError("skip_outside_range needs start_date and end_date")
 
     for path in (daily_path, followup_path):
         marker = spark._jvm.org.apache.hadoop.fs.Path(f"{path.rstrip('/')}/_SUCCESS")
@@ -574,6 +621,11 @@ def load_historical_parquet(
         explicit_range = (start_date, end_date)
         daily_range = explicit_range
         followup_range = explicit_range
+        if skip_outside_range:
+            from pyspark.sql import functions as F
+
+            daily_df = daily_df.where(F.col("coverage_date").between(start_date, end_date))
+            followup_df = followup_df.where(F.col("event_start_date").between(start_date, end_date))
         daily_iter = daily_df.toLocalIterator()
         followup_iter = followup_df.toLocalIterator()
     else:
@@ -623,6 +675,11 @@ def main() -> None:
         action="store_true",
         help="Require --start and --end for complete batch replacements, including empty dates",
     )
+    load_parser.add_argument(
+        "--skip-outside-range",
+        action="store_true",
+        help="With --start/--end, load only rows in that range instead of failing on others",
+    )
     load_parser.add_argument("--batch-size", dest="batch_size", type=int, default=1000)
     args = parser.parse_args()
 
@@ -640,6 +697,8 @@ def main() -> None:
         parser.error("Provide both --start and --end, or omit both")
     if args.start_date is not None and args.start_date > args.end_date:
         parser.error("--start must be on or before --end")
+    if args.skip_outside_range and args.start_date is None:
+        parser.error("--skip-outside-range requires --start and --end")
 
     daily_path = args.daily_path or (
         f"{args.input_path.rstrip('/')}/daily" if args.input_path else None
@@ -669,6 +728,8 @@ def main() -> None:
             batch_size=args.batch_size,
             start_date=args.start_date,
             end_date=args.end_date,
+            # Only passed when set, so default calls keep their existing signature.
+            **({"skip_outside_range": True} if args.skip_outside_range else {}),
         )
         print(
             f"Replaced {daily_written} historical daily rows and "
