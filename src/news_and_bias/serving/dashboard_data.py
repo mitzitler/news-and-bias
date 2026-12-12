@@ -8,6 +8,7 @@ from typing import Any
 import pandas as pd
 
 from news_and_bias.config import FOLLOWUP_DAYS
+from news_and_bias.hazards import HAZARDS
 
 # One unit of NOAA impact is one death or $10M of property + crop damage, roughly what US
 # agencies value a statistical life at, so neither deaths nor dollars swamp the other.
@@ -196,62 +197,146 @@ def state_gap_table(
     return table[GAP_COLUMNS].sort_values("state", ignore_index=True)
 
 
+ONSET_GAP_COLUMNS = [
+    "state",
+    "disaster_type",
+    "state_name",
+    "onsets",
+    "incomplete_onsets",
+    "articles",
+    "partial_days",
+    "missing_days",
+    "unscored_days",
+    "noaa_events",
+    "deaths",
+    "injuries",
+    "damage_usd",
+    "impact",
+    "articles_per_impact",
+    "typical",
+    "coverage_index",
+]
+
+
 def coverage_gaps(
-    daily_rows: Iterable[Mapping[str, Any]], *, high_confidence: bool = False
+    followup_rows: Iterable[Mapping[str, Any]],
+    start: date,
+    end: date,
+    *,
+    high_confidence: bool = False,
 ) -> pd.DataFrame:
-    """Every state and hazard with NOAA impact, scored against the typical disaster in range.
+    """Every state and hazard with a harmful onset in [start, end], scored on its own windows.
+
+    NOAA puts an event's whole harm on its onset day, so comparing it with the articles of the
+    picked dates would rank a late onset as under-covered. Each onset is scored over its own
+    follow-up window instead (days 0 to FOLLOWUP_DAYS), and onsets of the same state and hazard
+    share their articles: a day inside two windows counts once.
+
+    An onset counts only when its window is fully loaded, every day has GKG files and, in
+    confidence mode, every day is scored; otherwise its articles would be compared with its
+    full harm. Pairs whose harmful onsets are all incomplete stay listed without an index.
 
     coverage_index is articles per unit of impact divided by the median of that ratio across
-    all state-hazard pairs: 1 is typical, 0.1 is ten times less coverage than typical. Days with
-    no GKG files have no article count, so their harm is left out too; otherwise an unknown
-    count would be compared with the full harm. missing_days still counts them. When the median
-    is 0 no pair gets an index. Hazards GDELT never tagged in the rows are left out (see
-    untagged_hazards). In confidence mode, an unscored day suppresses that pair's index;
-    unscored_days distinguishes this from a missing GKG archive.
+    pairs: 1 is typical, 0.1 is ten times less coverage than typical. When the median is 0 no
+    pair gets an index. Only hazards.py hazards are scored: unmapped_noaa can never match an
+    article, and hazards GDELT never tagged in these windows are left out (see
+    untagged_hazards).
     """
-    columns = [*GAP_COLUMNS, "disaster_type", "state_name", "typical", "coverage_index"]
-    rows = list(daily_rows)
-    states = _state_only(_frame(rows))
-    if states.empty:
-        return pd.DataFrame(columns=columns)
-    untagged = set(untagged_hazards(rows, high_confidence=high_confidence))
-    _, _, missing = _articles(states, high_confidence)
-    missing_days = missing.groupby([states["state"], states["disaster_type"]]).sum()
+    frame = _state_only(_frame(followup_rows))
+    if frame.empty:
+        return pd.DataFrame(columns=ONSET_GAP_COLUMNS)
+    frame = frame[
+        frame["disaster_type"].isin(HAZARDS) & frame["event_start_date"].between(start, end)
+    ]
+    untagged = set(untagged_hazards(frame.to_dict("records"), high_confidence=high_confidence))
+    frame = frame[~frame["disaster_type"].isin(untagged)]
+    if frame.empty:
+        return pd.DataFrame(columns=ONSET_GAP_COLUMNS)
 
-    def tables(subset: pd.DataFrame) -> pd.DataFrame:
-        subset_rows = subset.to_dict("records")
-        frames = [
-            state_gap_table(subset_rows, hazard, high_confidence=high_confidence).assign(
-                disaster_type=hazard
-            )
-            for hazard in hazards(subset_rows)
-            if hazard not in untagged
-        ]
-        frames = [frame for frame in frames if not frame.empty]
-        if not frames:
-            return pd.DataFrame(columns=[*GAP_COLUMNS, "disaster_type"])
-        joined = pd.concat(frames, ignore_index=True)
-        return joined[joined["impact"] > 0]
+    articles, partial, missing = _articles(frame, high_confidence)
+    unscored = articles.isna() & ~missing if high_confidence else pd.Series(False, frame.index)
+    frame = frame.assign(articles=articles, partial=partial, missing=missing, unscored=unscored)
+    pair = ["state", "disaster_type"]
+    onset = [*pair, "event_start_date"]
+    onsets = (
+        frame.groupby(onset)
+        .agg(
+            lags=("coverage_lag_days", "nunique"),
+            missing=("missing", "any"),
+            unscored=("unscored", "any"),
+            # The onset's NOAA totals repeat on every row of its window.
+            noaa_events=("noaa_event_count", "first"),
+            deaths=("deaths", "first"),
+            injuries=("injuries", "first"),
+            property_damage=("property_damage_usd", "first"),
+            crop_damage=("crop_damage_usd", "first"),
+        )
+        .reset_index()
+    )
+    onsets["damage_usd"] = onsets["property_damage"].fillna(0) + onsets["crop_damage"].fillna(0)
+    onsets["impact"] = onsets["deaths"].fillna(0) + onsets["damage_usd"] / DAMAGE_PER_IMPACT_USD
+    onsets = onsets[onsets["impact"] > 0]
+    if onsets.empty:
+        return pd.DataFrame(columns=ONSET_GAP_COLUMNS)
+    onsets["complete"] = (
+        (onsets["lags"] == FOLLOWUP_DAYS + 1) & ~onsets["missing"] & ~onsets["unscored"]
+    )
 
-    gaps = tables(states[~missing])
-    # Disasters whose harm all fell on missing days stay listed, without an index.
-    unobserved = tables(states[missing])
-    known = set(zip(gaps["state"], gaps["disaster_type"], strict=True))
-    unobserved = unobserved[
+    def per_pair(subset: pd.DataFrame, columns: list[str], **aggregations) -> pd.DataFrame:
+        if subset.empty:
+            return pd.DataFrame(columns=[*pair, *columns])
+        return subset.groupby(pair).agg(**aggregations).reset_index()
+
+    def harm(subset: pd.DataFrame) -> pd.DataFrame:
+        return per_pair(
+            subset,
+            ["onsets", "noaa_events", "deaths", "injuries", "damage_usd", "impact"],
+            onsets=("lags", "size"),
+            noaa_events=("noaa_events", "sum"),
+            deaths=("deaths", lambda s: s.sum(min_count=1)),
+            injuries=("injuries", lambda s: s.sum(min_count=1)),
+            damage_usd=("damage_usd", "sum"),
+            impact=("impact", "sum"),
+        )
+
+    def window_days(subset: pd.DataFrame) -> pd.DataFrame:
+        windows = frame.merge(subset[onset], on=onset)
+        return windows.drop_duplicates([*pair, "coverage_date"])
+
+    scored = onsets[onsets["complete"]]
+    scored_pairs = set(zip(scored["state"], scored["disaster_type"], strict=True))
+    unindexed = onsets[
         [
-            pair not in known
-            for pair in zip(unobserved["state"], unobserved["disaster_type"], strict=True)
+            key not in scored_pairs
+            for key in zip(onsets["state"], onsets["disaster_type"], strict=True)
         ]
     ]
-    frames = [frame for frame in (gaps, unobserved) if not frame.empty]
-    if not frames:
-        return pd.DataFrame(columns=columns)
-    gaps = pd.concat(frames, ignore_index=True)
-    gaps["state_name"] = gaps["state"].map(STATE_NAMES).fillna(gaps["state"])
-    gaps["missing_days"] = [
-        int(missing_days.get((state, hazard), 0))
-        for state, hazard in zip(gaps["state"], gaps["disaster_type"], strict=True)
+    # Pairs with no complete onset keep the harm of their incomplete ones, without an index.
+    gaps = pd.concat(
+        [table for table in (harm(scored), harm(unindexed)) if not table.empty], ignore_index=True
+    )
+    articles = per_pair(
+        window_days(scored),
+        ["articles", "partial_days"],
+        articles=("articles", lambda s: s.sum(min_count=1)),
+        partial_days=("partial", "sum"),
+    )
+    flags = per_pair(
+        window_days(onsets),
+        ["missing_days", "unscored_days"],
+        missing_days=("missing", "sum"),
+        unscored_days=("unscored", "sum"),
+    )
+    incomplete = (~onsets["complete"]).groupby([onsets["state"], onsets["disaster_type"]]).sum()
+    gaps = gaps.merge(articles, on=pair, how="left").merge(flags, on=pair, how="left")
+    gaps["incomplete_onsets"] = [
+        int(incomplete.get(key, 0))
+        for key in zip(gaps["state"], gaps["disaster_type"], strict=True)
     ]
+    gaps["partial_days"] = gaps["partial_days"].fillna(0).astype(int)
+    gaps["state_name"] = gaps["state"].map(STATE_NAMES).fillna(gaps["state"])
+    gaps["articles"] = gaps["articles"].astype("Float64")
+    gaps["articles_per_impact"] = gaps["articles"] / gaps["impact"].astype(float)
     observed = gaps["articles"].notna()
     median = gaps.loc[observed, "articles_per_impact"].median()
     typical = float(median) if pd.notna(median) else float("nan")
@@ -260,7 +345,7 @@ def coverage_gaps(
         gaps["articles_per_impact"].astype(float) / typical if typical > 0 else float("nan")
     )
     gaps.loc[~observed, "coverage_index"] = float("nan")
-    return gaps[columns].sort_values("coverage_index", ignore_index=True)
+    return gaps[ONSET_GAP_COLUMNS].sort_values("coverage_index", ignore_index=True)
 
 
 def onsets(followup_rows: Iterable[Mapping[str, Any]]) -> pd.DataFrame:
@@ -360,7 +445,11 @@ def latest_live(live_rows: Iterable[Mapping[str, Any]]) -> tuple[pd.DataFrame, p
 
 
 def live_scores(score_rows: Iterable[Mapping[str, Any]]) -> pd.DataFrame:
-    """Latest live predictions next to observed counts, newest model version only."""
+    """Latest live predictions next to observed counts, from the most recently scored model.
+
+    Versions are names, not numbers ("v9" sorts after "v10", "seed-v0" after "lr-v1"), so the
+    newest model is the one with the latest scored_at.
+    """
     frame = _state_only(_frame(score_rows))
     columns = ["state", "disaster_type", "coverage_date", "predicted", "observed", "ratio"]
     if frame.empty:
@@ -368,7 +457,8 @@ def live_scores(score_rows: Iterable[Mapping[str, Any]]) -> pd.DataFrame:
     frame = frame[frame["source"] == "live"]
     if frame.empty:
         return pd.DataFrame(columns=columns)
-    frame = frame[frame["model_version"] == frame["model_version"].max()]
+    newest = frame.groupby("model_version")["scored_at"].max().idxmax()
+    frame = frame[frame["model_version"] == newest]
     frame = frame[frame["coverage_date"] == frame["coverage_date"].max()]
     frame = frame.assign(
         predicted=frame["predicted_article_count"].astype("Float64"),

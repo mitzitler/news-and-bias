@@ -10,6 +10,7 @@ import pytest
 import streamlit as st
 from streamlit.testing.v1 import AppTest
 
+from news_and_bias.config import FOLLOWUP_DAYS
 from news_and_bias.serving import postgres
 
 APP = str(Path(__file__).resolve().parents[1] / "dashboard/app.py")
@@ -55,13 +56,15 @@ def seed():
 
 def test_dashboard_renders_seeded_data(monkeypatch, seed):
     daily, followup = seed.historical_rows(random.Random(42))
-    live = seed.live_rows(random.Random(7), datetime.now(UTC))
+    now = datetime.now(UTC)
+    live = seed.live_rows(random.Random(7), now)
     stub_reads(
         monkeypatch,
         daily,
         followup,
         live,
-        seed.score_rows(random.Random(1), live),
+        # Postgres fills scored_at when the seed script inserts these.
+        [row | {"scored_at": now} for row in seed.score_rows(random.Random(1), live)],
         baseline=seed.baseline_rows(random.Random(3)),
     )
 
@@ -117,12 +120,22 @@ def gap_row(state, articles, day=date(2025, 7, 5), **values):
     return {**row, **values}
 
 
+def onset_window(state, articles, onset=date(2025, 7, 5), days=None, **values):
+    """One onset's follow-up rows; days maps a lag to the values that differ on that day."""
+    return [
+        gap_row(state, articles, onset + timedelta(days=lag), **values)
+        | {"event_start_date": onset, "coverage_lag_days": lag}
+        | (days or {}).get(lag, {})
+        for lag in range(FOLLOWUP_DAYS + 1)
+    ]
+
+
 def test_dashboard_survives_a_zero_typical_ratio(monkeypatch):
     # Most disasters got no articles, so the median ratio is 0 and no gap can be computed.
     stub_reads(
         monkeypatch,
         [gap_row("TX", 0), gap_row("NY", 0), gap_row("AZ", 10)],
-        [],
+        [*onset_window("TX", 0), *onset_window("NY", 0), *onset_window("AZ", 10)],
         [],
         [],
         source=None,
@@ -145,15 +158,24 @@ def test_dashboard_flags_days_with_no_news_data(monkeypatch):
         "gkg_files_received": 0,
         "gkg_day_complete": False,
     }
+    # July 5 has no GKG files. Onsets that day can't be scored; those after it can.
+    later = day + timedelta(days=1)
     daily = [
-        gap_row("TX", 10),
-        gap_row("TX", None, day + timedelta(days=1), deaths=100, **missing),
-        gap_row("NY", 50),
-        gap_row("AZ", 20),
+        gap_row("TX", None, deaths=100, **missing),
         # California's only harm is on the missing day.
-        gap_row("CA", None, day + timedelta(days=1), deaths=3, **missing),
+        gap_row("CA", None, deaths=3, **missing),
+        gap_row("TX", 10, later),
+        gap_row("NY", 50, later),
+        gap_row("AZ", 20, later),
     ]
-    stub_reads(monkeypatch, daily, [], [], [], source="batch run data/curated/run-1")
+    followup = [
+        *onset_window("TX", 10, deaths=100, days={0: missing}),
+        *onset_window("CA", 10, deaths=3, days={0: missing}),
+        *onset_window("TX", 10, later),
+        *onset_window("NY", 50, later),
+        *onset_window("AZ", 20, later),
+    ]
+    stub_reads(monkeypatch, daily, followup, [], [], source="batch run data/curated/run-1")
 
     app = AppTest.from_file(APP, default_timeout=60).run()
     assert not app.exception
@@ -164,7 +186,7 @@ def test_dashboard_flags_days_with_no_news_data(monkeypatch):
     assert any("no GKG files at all" in caption.value for caption in app.caption)
     assert any("1 disaster is left out" in caption.value for caption in app.caption)
     table = app.dataframe[0].value.set_index("state_name")
-    # Texas keeps a gap from its observed day: 10 articles per death against a median of 20.
+    # Texas keeps a gap from its complete onset: 10 articles a day per death, median 20.
     assert table.loc["Texas", "missing_days"] == 1
     assert table.loc["Texas", "coverage_index"] == 0.5
     assert pd.isna(table.loc["California", "coverage_index"])
@@ -176,7 +198,13 @@ def test_dashboard_explains_unscored_confidence_days(monkeypatch):
         gap_row("TX", 20, date(2025, 7, 6), deaths=100),
         gap_row("NY", 50, high_confidence_article_count=50),
     ]
-    stub_reads(monkeypatch, daily, [], [], [], source="batch run real")
+    unscored = {"high_confidence_article_count": None}
+    followup = [
+        *onset_window("TX", 10, deaths=1, high_confidence_article_count=10, days={1: unscored}),
+        *onset_window("TX", 20, date(2025, 7, 6), deaths=100, days={0: unscored}),
+        *onset_window("NY", 50, high_confidence_article_count=50),
+    ]
+    stub_reads(monkeypatch, daily, followup, [], [], source="batch run real")
     app = AppTest.from_file(APP, default_timeout=60).run()
     app.toggle(key="gap_confidence").set_value(True).run()
     assert not app.exception

@@ -304,7 +304,9 @@ with gap_tab:
         if table is None or table.empty:
             st.info("No coverage rows for these filters.")
         else:
-            gaps = dd.coverage_gaps(daily, high_confidence=high_confidence)
+            # Each onset is scored over the FOLLOWUP_DAYS after it, which can run past `end`.
+            windows = load_followup(start, end + timedelta(days=FOLLOWUP_DAYS))
+            gaps = dd.coverage_gaps(windows, start, end, high_confidence=high_confidence)
             table = table.merge(
                 gaps.loc[gaps["disaster_type"] == hazard, ["state", "coverage_index"]],
                 on="state",
@@ -438,8 +440,8 @@ with gap_tab:
             if table["missing_days"].sum():
                 st.caption(
                     "Some days have no GKG files at all, so their articles are unknown. The "
-                    "coverage gap leaves those days out, both their articles and their harm; "
-                    "see the Missing days column below."
+                    "coverage gap leaves out onsets whose window has such a day, both their "
+                    "articles and their harm; see the Missing days column below."
                 )
             if table["unscored_days"].sum():
                 st.caption(
@@ -456,9 +458,10 @@ with gap_tab:
             if not gaps.empty:
                 headline(
                     f"Coverage gap for each disaster, {period}",
-                    "Each state and disaster type with recorded harm, against the typical ratio "
-                    f"of {typical:.0f} articles per death or $10 million of "
-                    "damage. Use the controls to narrow or reorder the list.",
+                    "Each state and disaster type with a harmful onset in these dates. Articles "
+                    f"are counted from each onset through the {FOLLOWUP_DAYS} days after it and "
+                    f"compared with the typical ratio of {typical:.0f} articles per death or "
+                    "$10 million of damage. Use the controls to narrow or reorder the list.",
                 )
                 types_column, order_column, count_column = st.columns(
                     [3, 1.6, 1.6], vertical_alignment="bottom"
@@ -547,7 +550,9 @@ with gap_tab:
             if unindexed:
                 st.caption(
                     f"{unindexed} disaster{'s are' if unindexed > 1 else ' is'} left out because "
-                    "all of their recorded harm fell on days with no news data."
+                    "none of their onsets has complete news for the onset day and the "
+                    f"{FOLLOWUP_DAYS} days after it (days not loaded yet, with no GKG files, "
+                    "or unscored)."
                 )
 
             # The same comparison as a scatter, with the typical ratio drawn as a line. Raw
@@ -878,17 +883,19 @@ GLOSSARY = {
     "million is close to what US agencies use as the value of a statistical life, so neither "
     "deaths nor dollars swamp the other.",
     "Coverage gap": "A disaster's articles per unit of harm, divided by the same ratio for the "
-    "typical disaster (the median) in the selected dates. 1× is typical; “5× less” means a "
-    "fifth of the coverage a typical disaster with the same toll got.",
+    "typical disaster (the median) in the selected dates. Articles are counted from each onset "
+    f"through the {FOLLOWUP_DAYS} days after it, so a disaster late in the range isn't cut short. "
+    "1× is typical; “5× less” means a fifth of the coverage a typical disaster with the same "
+    "toll got.",
     "Typical": "The median articles-per-harm ratio across every state and disaster type with "
-    "recorded harm in the selected dates. It moves when you change the dates.",
+    "a harmful onset in the selected dates. It moves when you change the dates.",
     "Onset": "The first day NOAA recorded a disaster of that type in the state. The timeline "
     f"follows coverage for {FOLLOWUP_DAYS} days after it.",
     "Partial day": "A day when some of GDELT's 96 quarter-hour files never arrived. Those days "
     "count only the articles that did arrive, so they run low.",
     "Missing day": "A day with none of GDELT's files, so its articles are unknown, not zero. "
-    "The coverage gap leaves that day out, both its articles and its harm, so an unknown count "
-    "is never compared with the full toll.",
+    "An onset whose window has a missing day is left out of the coverage gap, both its articles "
+    "and its harm, so an unknown count is never compared with the full toll.",
     "High-confidence articles": "Articles whose disaster tag scored 0.6 or more in the tag "
     "audit, which drops tags that are mostly noise (the audit found ICE mostly tags "
     "non-disaster stories). "

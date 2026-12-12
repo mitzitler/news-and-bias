@@ -211,7 +211,9 @@ collapsible filter bar, and every chart has hover details and zoom. The tabs are
 - **Coverage gap:** a US map of one disaster type by state, colored by coverage gap (articles per
   unit of harm against the typical disaster in the chosen dates), articles, or share of the state's
   news. Below it are every disaster ranked by coverage gap, a scatter of articles against harm, and
-  the table behind them.
+  the table behind them. The gap counts each onset's articles over days 0–14 from
+  `historical_followup`, so an onset near the end of the dates isn't cut short; onsets whose window
+  isn't fully loaded, has a day with no GKG files, or (in confidence mode) is unscored are left out.
 - **Disaster timeline:** articles on each day 0–14 after one NOAA onset, from `historical_followup`.
 - **Live:** the newest 15-minute stream windows from `live_coverage`, and model scores once they exist.
 - **Findings:** empty until the team writes up conclusions from the real data (the `FINDINGS` list in
