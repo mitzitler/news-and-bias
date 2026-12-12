@@ -12,6 +12,7 @@ from pyspark.sql import types as T
 from news_and_bias.batch.clean import county_articles
 from news_and_bias.config import FOLLOWUP_DAYS, data_root, date_range_arguments
 from news_and_bias.hazards import NOAA_HAZARDS, gkg_hazards
+from news_and_bias.tag_confidence import high_confidence_hazards
 
 KEYS = ["state", "coverage_date"]
 HAZARD_KEYS = [*KEYS, "hazard"]
@@ -81,19 +82,30 @@ def aggregate_disaster_news(articles: DataFrame, *, county: bool = False) -> Dat
     if county:
         articles = county_articles(articles)
     groups = F.udf(gkg_hazards, T.ArrayType(T.StringType(), False))
+    confident = F.udf(high_confidence_hazards, T.ArrayType(T.StringType(), False))
+    high_confidence = F.array_contains("confident_hazards", F.col("hazard"))
     return (
-        articles.withColumn("hazard", F.explode(groups("disaster_themes")))
+        articles.withColumn("confident_hazards", confident("disaster_themes"))
+        .withColumn("hazard", F.explode(groups("disaster_themes")))
         .groupBy(*keys)
         .agg(
             F.count_distinct("article_url").alias("observed_article_count"),
             F.count_distinct("source_domain").alias("observed_source_count"),
+            F.count_distinct(F.when(high_confidence, F.col("article_url"))).alias(
+                "high_confidence_article_count"
+            ),
         )
     )
 
 
 def add_news_metrics(rows: DataFrame, baseline: DataFrame, archive_days: DataFrame) -> DataFrame:
     keys = [*KEYS, "county_fips"] if "county_fips" in rows.columns else KEYS
-    counts = ("observed_article_count", "observed_source_count", "observed_total_article_count")
+    counts = (
+        "observed_article_count",
+        "observed_source_count",
+        "high_confidence_article_count",
+        "observed_total_article_count",
+    )
     result = (
         rows.join(baseline, keys, "left")
         .join(archive_days, "coverage_date", "left")
@@ -179,7 +191,7 @@ def serving_columns(rows: DataFrame, county_names: DataFrame, *, followup: bool)
         "observed_source_count",
         F.col("total_article_count").alias("baseline_article_count"),
         F.col("observed_total_article_count").alias("observed_baseline_article_count"),
-        F.lit(None).cast("long").alias("high_confidence_article_count"),
+        "high_confidence_article_count",
         F.col("gkg_files_received").cast("int").alias("gkg_files_received"),
         "gkg_day_complete",
     )

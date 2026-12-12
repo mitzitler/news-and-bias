@@ -41,6 +41,16 @@ make test
 
 Run `make help` to see every command.
 
+## July scale study and presentation charts
+
+Bundle 6's [executed findings notebook](notebooks/scale_findings.ipynb) covers July 2025
+onsets with GDELT follow-up requested through August 14. It includes archive-completeness
+checks, state coverage shares, follow-up curves, and measured local input-size runs.
+The small aggregate snapshots and chart exports are included, so the notebook can be read
+or rerun without the raw archives. See [the reproduction guide](docs/scale_findings.md)
+for the Spark commands, analysis rules, and limitations. These are descriptive all-tag
+findings; the study does not claim proven bias, a full-year run, or cluster speedup.
+
 ## Historical disaster coverage sample
 
 With Python and Spark set up, run these commands from the repository root. This selects July 5
