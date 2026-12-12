@@ -196,6 +196,24 @@ POSTGRES_TEST_DSN=postgresql://gdelt:gdelt@localhost:5432/gdelt uv run pytest te
 Each database test creates its own schema and rolls back its changes. CI runs these tests
 against Postgres 16; without `POSTGRES_TEST_DSN`, only the database tests are skipped.
 
+### Population and per-capita coverage
+
+Coverage can be compared per capita with US Census population estimates
+([Population Estimates Program](https://www.census.gov/programs-surveys/popest.html),
+county totals file `co-est2025-alldata.csv`, July 1 estimates for 2020–2025):
+
+```bash
+make population                 # download into DATA_ROOT/raw/census, then load Postgres
+```
+
+This fills `population_estimates` (one row per state or county FIPS and year). The views
+`historical_daily_per_capita` and `historical_followup_per_capita` add `population`,
+`population_year`, `articles_per_100k` (from the complete-day `article_count`) and
+`observed_articles_per_100k` to every row, matching state rows to the state estimate and
+county rows to the county estimate. On Parquet outputs, `add_population()` in
+`src/news_and_bias/population.py` adds the same columns in Spark. Connecticut county rows
+get no population, because the Census now publishes its planning regions instead of counties.
+
 ## Speed layer (Kafka + Spark streaming)
 
 Run the Spark Structured Streaming handler after Kafka and Postgres are up:
