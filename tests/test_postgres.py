@@ -800,6 +800,72 @@ def test_parquet_reload_replaces_stale_rows_atomically(tmp_path, monkeypatch) ->
                 for r in read_historical_followup(conn, day1, outside_day)
             ] == [(earlier_onset, 7)]
 
+        # An interrupted baseline is not a legacy run: reject it without changing any table.
+        baseline_dir = tmp_path / "baseline"
+        spark.createDataFrame(
+            [("TX", day1, 100, 100, 96, True)],
+            "state string, coverage_date date, baseline_article_count long, "
+            "observed_baseline_article_count long, gkg_files_received int, "
+            "gkg_day_complete boolean",
+        ).write.parquet(str(baseline_dir))
+        with connect_postgres(schema_dsn) as conn:
+            replace_historical_baseline(
+                conn,
+                [
+                    {
+                        "state": "TX",
+                        "coverage_date": day1,
+                        "baseline_article_count": 50,
+                        "observed_baseline_article_count": 50,
+                        "gkg_files_received": 96,
+                        "gkg_day_complete": True,
+                    }
+                ],
+            )
+
+        def snapshot():
+            with connect_postgres(schema_dsn) as conn:
+                return (
+                    read_historical_daily(conn, day1, outside_day),
+                    read_historical_followup(conn, day1, outside_day),
+                    read_historical_baseline(conn, day1, outside_day),
+                    read_metadata(conn, "historical_source"),
+                )
+
+        previous = snapshot()
+        (baseline_dir / "_SUCCESS").unlink()
+        for path in (None, str(baseline_dir), str(tmp_path / "typo")):
+            with pytest.raises(ValueError, match="missing _SUCCESS"):
+                load_historical_parquet(
+                    spark,
+                    daily_dir,
+                    followup_dir,
+                    dsn=schema_dsn,
+                    start_date=day1,
+                    end_date=day2,
+                    baseline_path=path,
+                )
+            assert snapshot() == previous
+        # Restore the marker on the fully written fixture: inferred and explicit paths load.
+        (baseline_dir / "_SUCCESS").touch()
+        for path in (None, str(baseline_dir)):
+            assert load_historical_parquet(
+                spark,
+                daily_dir,
+                followup_dir,
+                dsn=schema_dsn,
+                start_date=day1,
+                end_date=day2,
+                baseline_path=path,
+            ) == (1, 0)
+            assert snapshot()[2][0]["baseline_article_count"] == 100
+        # Truly absent legacy baseline output remains supported.
+        baseline_dir.rename(tmp_path / "saved_baseline")
+        assert load_historical_parquet(
+            spark, daily_dir, followup_dir, dsn=schema_dsn, start_date=day1, end_date=day2
+        ) == (1, 0)
+        assert snapshot()[2] == []
+
         # Reject out-of-range followup event_start_date and roll back the entire reload.
         write_fixture(
             [],

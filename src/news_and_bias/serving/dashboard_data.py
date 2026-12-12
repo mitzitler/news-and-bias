@@ -35,6 +35,7 @@ GAP_COLUMNS = [
     "share",
     "partial_days",
     "missing_days",
+    "unscored_days",
     "noaa_events",
     "deaths",
     "injuries",
@@ -155,6 +156,10 @@ def state_gap_table(
         return pd.DataFrame(columns=GAP_COLUMNS)
 
     articles, partial, missing = _articles(frame, high_confidence)
+    # A legacy row can have GKG observations but no confidence scoring yet.
+    unscored = (
+        articles.isna() & ~missing if high_confidence else pd.Series(False, index=frame.index)
+    )
     damage = frame["property_damage_usd"].astype("Float64").fillna(0) + frame[
         "crop_damage_usd"
     ].astype("Float64").fillna(0)
@@ -162,6 +167,7 @@ def state_gap_table(
         articles=articles,
         partial=partial,
         missing=missing,
+        unscored=unscored,
         damage_usd=damage,
     )
     table = (
@@ -170,6 +176,7 @@ def state_gap_table(
             articles=("articles", lambda s: s.sum(min_count=1)),
             partial_days=("partial", "sum"),
             missing_days=("missing", "sum"),
+            unscored_days=("unscored", "sum"),
             noaa_events=("noaa_event_count", "sum"),
             deaths=("deaths", lambda s: s.sum(min_count=1)),
             injuries=("injuries", lambda s: s.sum(min_count=1)),
@@ -183,6 +190,9 @@ def state_gap_table(
         table["damage_usd"] / DAMAGE_PER_IMPACT_USD
     )
     table["articles_per_impact"] = table["articles"] / table["impact"].where(table["impact"] > 0)
+    # Keep available raw counts visible, but do not compare a partly scored period
+    # against the full period's baseline or harm.
+    table.loc[table["unscored_days"] > 0, ["share", "articles_per_impact"]] = float("nan")
     return table[GAP_COLUMNS].sort_values("state", ignore_index=True)
 
 
@@ -196,7 +206,8 @@ def coverage_gaps(
     no GKG files have no article count, so their harm is left out too; otherwise an unknown
     count would be compared with the full harm. missing_days still counts them. When the median
     is 0 no pair gets an index. Hazards GDELT never tagged in the rows are left out (see
-    untagged_hazards).
+    untagged_hazards). In confidence mode, an unscored day suppresses that pair's index;
+    unscored_days distinguishes this from a missing GKG archive.
     """
     columns = [*GAP_COLUMNS, "disaster_type", "state_name", "typical", "coverage_index"]
     rows = list(daily_rows)
@@ -242,7 +253,8 @@ def coverage_gaps(
         for state, hazard in zip(gaps["state"], gaps["disaster_type"], strict=True)
     ]
     observed = gaps["articles"].notna()
-    typical = float(gaps.loc[observed, "articles_per_impact"].median())
+    median = gaps.loc[observed, "articles_per_impact"].median()
+    typical = float(median) if pd.notna(median) else float("nan")
     gaps["typical"] = typical
     gaps["coverage_index"] = (
         gaps["articles_per_impact"].astype(float) / typical if typical > 0 else float("nan")

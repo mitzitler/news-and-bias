@@ -81,6 +81,41 @@ def test_high_confidence_counts_replace_all_tag_counts():
     assert dd.state_gap_table(rows, "flood", high_confidence=True).iloc[0]["articles"] == 4
 
 
+def test_unscored_confidence_days_suppress_comparisons_without_becoming_missing_gkg():
+    rows = [
+        daily(high_confidence_article_count=10, deaths=1),
+        daily(
+            day=DAY + timedelta(days=1),
+            high_confidence_article_count=None,
+            article_count=20,
+            observed_article_count=20,
+            deaths=100,
+        ),
+        daily(state="NY", high_confidence_article_count=50, deaths=1),
+        daily(state="CA", high_confidence_article_count=0, deaths=1),
+    ]
+    table = dd.state_gap_table(rows, "flood", high_confidence=True).set_index("state")
+    assert table.loc["TX", "articles"] == 10
+    assert table.loc["TX", "unscored_days"] == 1
+    assert table.loc["TX", "missing_days"] == 0
+    assert pd.isna(table.loc["TX", "share"])
+    gaps = dd.coverage_gaps(rows, high_confidence=True).set_index("state")
+    assert pd.isna(gaps.loc["TX", "coverage_index"])
+    assert gaps.loc["NY", "typical"] == 25  # TX is excluded; CA's real zero is included.
+    assert gaps.loc["CA", "coverage_index"] == 0
+    ordinary = dd.coverage_gaps(rows).set_index("state")
+    assert ordinary.loc["TX", "unscored_days"] == 0
+    assert pd.notna(ordinary.loc["TX", "coverage_index"])
+
+
+def test_entirely_unscored_confidence_has_no_comparative_score():
+    gaps = dd.coverage_gaps([daily(deaths=1)], high_confidence=True)
+    assert len(gaps) == 1
+    assert gaps.iloc[0]["unscored_days"] == 1
+    assert gaps.iloc[0]["missing_days"] == 0
+    assert pd.isna(gaps.iloc[0]["coverage_index"])
+
+
 def test_coverage_gaps_compare_each_disaster_with_the_median():
     rows = [
         # 10, 100 and 1000 articles per unit of harm: the median is 100.

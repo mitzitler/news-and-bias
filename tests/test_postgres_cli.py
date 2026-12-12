@@ -43,6 +43,6 @@ def test_range_forwarding_and_optional_ad_hoc_inference(monkeypatch, require_ran
         batch_size=1000,
         start_date=date(2025, 7, 5) if require_range else None,
         end_date=date(2025, 7, 31) if require_range else None,
-        baseline_path="run/baseline",
+        baseline_path=None,
     )
     spark.stop.assert_called_once()

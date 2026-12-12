@@ -129,7 +129,13 @@ def hazard_label(hazard: str) -> str:
     return hazard.replace("_", " ")
 
 
-def gap_phrase(index: float, impact: float = 0, missing_days: int = 0) -> str:
+def gap_phrase(
+    index: float, impact: float = 0, missing_days: int = 0, unscored_days: int = 0
+) -> str:
+    if pd.isna(index) and unscored_days:
+        return (
+            f"confidence unavailable for {unscored_days:.0f} day{'s' if unscored_days > 1 else ''}"
+        )
     if pd.isna(index) and missing_days:
         return f"no news data for {missing_days:.0f} day{'s' if missing_days > 1 else ''}"
     if pd.isna(index):
@@ -194,9 +200,13 @@ def date_range(picked: tuple[date, ...]) -> tuple[date, date]:
 def gap_phrases(frame: pd.DataFrame) -> pd.Series:
     return pd.Series(
         [
-            gap_phrase(index, impact, missing)
-            for index, impact, missing in zip(
-                frame["coverage_index"], frame["impact"], frame["missing_days"], strict=True
+            gap_phrase(index, impact, missing, unscored)
+            for index, impact, missing, unscored in zip(
+                frame["coverage_index"],
+                frame["impact"],
+                frame["missing_days"],
+                frame["unscored_days"],
+                strict=True,
             )
         ],
         index=frame.index,
@@ -323,8 +333,8 @@ with gap_tab:
             period = f"{start:%b} {start.day} to {end:%b} {end.day}, {end.year}"
             if not index_ok and not gaps.empty:
                 st.caption(
-                    "The typical disaster in these dates got no coverage at all, so the gap "
-                    "relative to typical can't be computed. Raw articles and harm are shown."
+                    "There is no positive, observed typical coverage ratio for these dates, "
+                    "so the relative gap can't be computed. Available articles and harm are shown."
                 )
             untagged = dd.untagged_hazards(daily, high_confidence=high_confidence)
             if untagged:
@@ -386,7 +396,11 @@ with gap_tab:
             )
             # States with rows but no color: no recorded harm, or news data missing.
             unscored = table[~table["state"].isin(map_rows["state"])]
-            no_harm = (unscored["impact"] <= 0) & (unscored["missing_days"] == 0)
+            no_harm = (
+                (unscored["impact"] <= 0)
+                & (unscored["missing_days"] == 0)
+                & (unscored["unscored_days"] == 0)
+            )
             for shade, rows in ((NO_HARM, unscored[no_harm]), (UNOBSERVED, unscored[~no_harm])):
                 if rows.empty:
                     continue
@@ -426,6 +440,12 @@ with gap_tab:
                     "Some days have no GKG files at all, so their articles are unknown. The "
                     "coverage gap leaves those days out, both their articles and their harm; "
                     "see the Missing days column below."
+                )
+            if table["unscored_days"].sum():
+                st.caption(
+                    "Some days have news data but no confidence scores. For those states, "
+                    "confidence-mode shares and coverage gaps are unavailable; the article "
+                    "total shows only scored days. See the Unscored days column below."
                 )
 
             # Every disaster at once, ranked from least to most covered for its toll.
@@ -610,7 +630,7 @@ with gap_tab:
                 st.dataframe(
                     table[
                         ["state_name", "articles", "share", "deaths", "damage_usd", "noaa_events",
-                         "coverage_index", "partial_days", "missing_days"]
+                         "coverage_index", "partial_days", "missing_days", "unscored_days"]
                     ],
                     hide_index=True,
                     width="stretch",
@@ -626,6 +646,9 @@ with gap_tab:
                         ),
                         "partial_days": st.column_config.NumberColumn("Partial days", format="%d"),
                         "missing_days": st.column_config.NumberColumn("Missing days", format="%d"),
+                        "unscored_days": st.column_config.NumberColumn(
+                            "Unscored days", format="%d"
+                        ),
                     },
                 )  # fmt: skip
 
