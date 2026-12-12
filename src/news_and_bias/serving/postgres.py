@@ -677,9 +677,9 @@ def load_historical_parquet(
     With explicit bounds, a row outside them raises unless ``skip_outside_range`` is set, which
     reloads only that part of a larger output (daily by coverage_date, follow-up by onset).
 
-    A complete baseline/ output, when given, replaces historical_baseline over the daily range.
-    Runs from before that output existed leave it empty for the range, and the dashboard falls
-    back to the baselines on the daily rows.
+    A complete baseline/ output replaces historical_baseline over the daily range. When no
+    explicit path is given, look beside daily/. Only an absent inferred directory is treated
+    as a legacy run. An explicit missing path or an interrupted output fails before any writes.
     """
     if batch_size < 1:
         raise ValueError("batch_size must be positive")
@@ -694,12 +694,22 @@ def load_historical_parquet(
         marker = spark._jvm.org.apache.hadoop.fs.Path(f"{path.rstrip('/')}/_SUCCESS")
         return marker.getFileSystem(spark._jsc.hadoopConfiguration()).exists(marker)
 
+    def exists(path: str) -> bool:
+        location = spark._jvm.org.apache.hadoop.fs.Path(path)
+        return location.getFileSystem(spark._jsc.hadoopConfiguration()).exists(location)
+
     for path in (daily_path, followup_path):
         if not complete(path):
             raise ValueError(f"Incomplete Parquet output (missing _SUCCESS): {path}")
-    baseline_df = (
-        spark.read.parquet(baseline_path) if baseline_path and complete(baseline_path) else None
-    )
+    baseline_candidate = baseline_path
+    if baseline_candidate is None:
+        parent = daily_path.rstrip("/").rpartition("/")[0]
+        candidate = f"{parent}/baseline" if parent else "baseline"
+        if exists(candidate):
+            baseline_candidate = candidate
+    if baseline_candidate is not None and not complete(baseline_candidate):
+        raise ValueError(f"Incomplete Parquet output (missing _SUCCESS): {baseline_candidate}")
+    baseline_df = spark.read.parquet(baseline_candidate) if baseline_candidate is not None else None
 
     daily_df = spark.read.parquet(daily_path)
     followup_df = spark.read.parquet(followup_path)
@@ -816,9 +826,6 @@ def main() -> None:
     followup_path = args.followup_path or (
         f"{args.input_path.rstrip('/')}/followup" if args.input_path else None
     )
-    baseline_path = args.baseline_path or (
-        f"{args.input_path.rstrip('/')}/baseline" if args.input_path else None
-    )
     if not daily_path or not followup_path:
         parser.error("Provide --input (with daily/ and followup/) or both --daily and --followup")
 
@@ -843,7 +850,7 @@ def main() -> None:
             end_date=args.end_date,
             # Only passed when set, so default calls keep their existing signature.
             **({"skip_outside_range": True} if args.skip_outside_range else {}),
-            baseline_path=baseline_path,
+            baseline_path=args.baseline_path,
         )
         print(
             f"Replaced {daily_written} historical daily rows and "

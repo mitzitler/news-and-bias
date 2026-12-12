@@ -230,5 +230,5 @@ def test_cli_skip_outside_range_needs_bounds_and_is_forwarded(monkeypatch, capsy
         start_date=date(2025, 7, 5),
         end_date=date(2025, 7, 6),
         skip_outside_range=True,
-        baseline_path="run/baseline",
+        baseline_path=None,
     )

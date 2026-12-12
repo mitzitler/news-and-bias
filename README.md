@@ -128,7 +128,11 @@ rows in batches and replaces both tables in one transaction. Daily rows are repl
 date; follow-ups by **event-start date**, preserving other onsets whose follow-up windows overlap.
 When the run has a `baseline/` output (every article per state and day, about anything), it replaces
 `historical_baseline` over the daily range; runs from before that output existed leave it empty, and
-the dashboard says its share of news covers only days with some disaster row.
+the dashboard uses the labelled legacy fallback. A present baseline directory without `_SUCCESS`,
+or a missing path passed explicitly with `--baseline`, fails before any database changes. Only
+an absent automatically discovered baseline directory is considered a legacy run. In confidence
+mode, dates with news but no confidence scores are shown as **Unscored days**: available counts
+remain visible, while the affected state's share and comparative gap are left blank.
 Explicit date bounds also remove stale rows when the new result is empty. A failed second table
 rolls back both writes. This loader only replaces historical tables, never live counts or scores.
 

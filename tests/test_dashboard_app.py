@@ -170,6 +170,25 @@ def test_dashboard_flags_days_with_no_news_data(monkeypatch):
     assert pd.isna(table.loc["California", "coverage_index"])
 
 
+def test_dashboard_explains_unscored_confidence_days(monkeypatch):
+    daily = [
+        gap_row("TX", 10, high_confidence_article_count=10),
+        gap_row("TX", 20, date(2025, 7, 6), deaths=100),
+        gap_row("NY", 50, high_confidence_article_count=50),
+    ]
+    stub_reads(monkeypatch, daily, [], [], [], source="batch run real")
+    app = AppTest.from_file(APP, default_timeout=60).run()
+    app.toggle(key="gap_confidence").set_value(True).run()
+    assert not app.exception
+    assert any("no confidence scores" in caption.value for caption in app.caption)
+    table = app.dataframe[0].value.set_index("state_name")
+    assert table.loc["Texas", "unscored_days"] == 1
+    assert table.loc["Texas", "missing_days"] == 0
+    assert pd.isna(table.loc["Texas", "coverage_index"])
+    assert pd.isna(table.loc["Texas", "share"])
+    assert table.loc["New York", "coverage_index"] == 1
+
+
 def test_dashboard_explains_empty_tables(monkeypatch):
     stub_reads(monkeypatch, [], [], [], [])
 
