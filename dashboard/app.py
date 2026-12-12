@@ -130,7 +130,7 @@ def hazard_label(hazard: str) -> str:
 
 
 def gap_phrase(index: float, impact: float = 0, missing_days: int = 0) -> str:
-    if missing_days:
+    if pd.isna(index) and missing_days:
         return f"no news data for {missing_days:.0f} day{'s' if missing_days > 1 else ''}"
     if pd.isna(index):
         return "gap not computable" if impact > 0 else "no NOAA impact"
@@ -423,8 +423,9 @@ with gap_tab:
                 )
             if table["missing_days"].sum():
                 st.caption(
-                    "Some days have no GKG files at all, so their articles are unknown. Those "
-                    "states get no coverage gap; see the Missing days column below."
+                    "Some days have no GKG files at all, so their articles are unknown. The "
+                    "coverage gap leaves those days out, both their articles and their harm; "
+                    "see the Missing days column below."
                 )
 
             # Every disaster at once, ranked from least to most covered for its toll.
@@ -526,15 +527,13 @@ with gap_tab:
             if unindexed:
                 st.caption(
                     f"{unindexed} disaster{'s are' if unindexed > 1 else ' is'} left out because "
-                    "some of their days have no news data."
+                    "all of their recorded harm fell on days with no news data."
                 )
 
             # The same comparison as a scatter, with the typical ratio drawn as a line. Raw
             # counts stay visible even when the typical ratio is 0 and there is no line.
             points = scatter_gaps[
-                (scatter_gaps["missing_days"] == 0)
-                & scatter_gaps["articles"].notna()
-                & scatter_gaps["disaster_type"].isin(picked_types)
+                scatter_gaps["articles"].notna() & scatter_gaps["disaster_type"].isin(picked_types)
             ]
             if not points.empty:
                 headline(
@@ -864,9 +863,9 @@ GLOSSARY = {
     f"follows coverage for {FOLLOWUP_DAYS} days after it.",
     "Partial day": "A day when some of GDELT's 96 quarter-hour files never arrived. Those days "
     "count only the articles that did arrive, so they run low.",
-    "Missing day": "A day with none of GDELT's files, so its articles are unknown, not zero. A "
-    "disaster with a missing day gets no coverage gap, since its harm would be compared with "
-    "an incomplete count.",
+    "Missing day": "A day with none of GDELT's files, so its articles are unknown, not zero. "
+    "The coverage gap leaves that day out, both its articles and its harm, so an unknown count "
+    "is never compared with the full toll.",
     "High-confidence articles": "Articles whose disaster tag scored 0.6 or more in the tag "
     "audit, which drops tags that are mostly noise (the audit found ICE mostly tags "
     "non-disaster stories). "

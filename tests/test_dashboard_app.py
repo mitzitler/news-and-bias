@@ -150,6 +150,8 @@ def test_dashboard_flags_days_with_no_news_data(monkeypatch):
         gap_row("TX", None, day + timedelta(days=1), deaths=100, **missing),
         gap_row("NY", 50),
         gap_row("AZ", 20),
+        # California's only harm is on the missing day.
+        gap_row("CA", None, day + timedelta(days=1), deaths=3, **missing),
     ]
     stub_reads(monkeypatch, daily, [], [], [], source="batch run data/curated/run-1")
 
@@ -161,9 +163,11 @@ def test_dashboard_flags_days_with_no_news_data(monkeypatch):
     )
     assert any("no GKG files at all" in caption.value for caption in app.caption)
     assert any("1 disaster is left out" in caption.value for caption in app.caption)
-    tx = app.dataframe[0].value.set_index("state_name").loc["Texas"]
-    assert tx["missing_days"] == 1
-    assert pd.isna(tx["coverage_index"])
+    table = app.dataframe[0].value.set_index("state_name")
+    # Texas keeps a gap from its observed day: 10 articles per death against a median of 20.
+    assert table.loc["Texas", "missing_days"] == 1
+    assert table.loc["Texas", "coverage_index"] == 0.5
+    assert pd.isna(table.loc["California", "coverage_index"])
 
 
 def test_dashboard_explains_empty_tables(monkeypatch):

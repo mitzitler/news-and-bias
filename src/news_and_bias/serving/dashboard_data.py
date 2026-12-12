@@ -64,11 +64,10 @@ def _articles(frame: pd.DataFrame, high_confidence: bool) -> tuple[pd.Series, pd
     """Article count per row, and whether its GKG day was partial or had no files at all."""
     observed = frame["observed_article_count"].astype("Float64")
     missing = observed.isna()
-    if high_confidence:
-        counts = frame["high_confidence_article_count"].astype("Float64")
-        return counts, pd.Series(False, index=frame.index), missing
     complete = frame["article_count"].astype("Float64")
     partial = complete.isna() & ~missing
+    if high_confidence:
+        return frame["high_confidence_article_count"].astype("Float64"), partial, missing
     return complete.fillna(observed), partial, missing
 
 
@@ -193,28 +192,56 @@ def coverage_gaps(
     """Every state and hazard with NOAA impact, scored against the typical disaster in range.
 
     coverage_index is articles per unit of impact divided by the median of that ratio across
-    all state-hazard pairs: 1 is typical, 0.1 is ten times less coverage than typical. Pairs
-    with a day of no GKG files would compare a partial count with the full harm, so they get no
-    index and stay out of the median. When the median is 0 no pair gets an index. Hazards GDELT
-    never tagged in the rows are left out (see untagged_hazards).
+    all state-hazard pairs: 1 is typical, 0.1 is ten times less coverage than typical. Days with
+    no GKG files have no article count, so their harm is left out too; otherwise an unknown
+    count would be compared with the full harm. missing_days still counts them. When the median
+    is 0 no pair gets an index. Hazards GDELT never tagged in the rows are left out (see
+    untagged_hazards).
     """
-    rows = list(daily_rows)
-    untagged = set(untagged_hazards(rows, high_confidence=high_confidence))
-    frames = [
-        state_gap_table(rows, hazard, high_confidence=high_confidence).assign(disaster_type=hazard)
-        for hazard in hazards(rows)
-        if hazard not in untagged
-    ]
     columns = [*GAP_COLUMNS, "disaster_type", "state_name", "typical", "coverage_index"]
-    frames = [frame for frame in frames if not frame.empty]
+    rows = list(daily_rows)
+    states = _state_only(_frame(rows))
+    if states.empty:
+        return pd.DataFrame(columns=columns)
+    untagged = set(untagged_hazards(rows, high_confidence=high_confidence))
+    _, _, missing = _articles(states, high_confidence)
+    missing_days = missing.groupby([states["state"], states["disaster_type"]]).sum()
+
+    def tables(subset: pd.DataFrame) -> pd.DataFrame:
+        subset_rows = subset.to_dict("records")
+        frames = [
+            state_gap_table(subset_rows, hazard, high_confidence=high_confidence).assign(
+                disaster_type=hazard
+            )
+            for hazard in hazards(subset_rows)
+            if hazard not in untagged
+        ]
+        frames = [frame for frame in frames if not frame.empty]
+        if not frames:
+            return pd.DataFrame(columns=[*GAP_COLUMNS, "disaster_type"])
+        joined = pd.concat(frames, ignore_index=True)
+        return joined[joined["impact"] > 0]
+
+    gaps = tables(states[~missing])
+    # Disasters whose harm all fell on missing days stay listed, without an index.
+    unobserved = tables(states[missing])
+    known = set(zip(gaps["state"], gaps["disaster_type"], strict=True))
+    unobserved = unobserved[
+        [
+            pair not in known
+            for pair in zip(unobserved["state"], unobserved["disaster_type"], strict=True)
+        ]
+    ]
+    frames = [frame for frame in (gaps, unobserved) if not frame.empty]
     if not frames:
         return pd.DataFrame(columns=columns)
     gaps = pd.concat(frames, ignore_index=True)
-    gaps = gaps[gaps["impact"] > 0].copy()
-    if gaps.empty:
-        return pd.DataFrame(columns=columns)
     gaps["state_name"] = gaps["state"].map(STATE_NAMES).fillna(gaps["state"])
-    observed = (gaps["missing_days"] == 0) & gaps["articles"].notna()
+    gaps["missing_days"] = [
+        int(missing_days.get((state, hazard), 0))
+        for state, hazard in zip(gaps["state"], gaps["disaster_type"], strict=True)
+    ]
+    observed = gaps["articles"].notna()
     typical = float(gaps.loc[observed, "articles_per_impact"].median())
     gaps["typical"] = typical
     gaps["coverage_index"] = (

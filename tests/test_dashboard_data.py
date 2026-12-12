@@ -202,30 +202,51 @@ def test_baseline_table_covers_days_with_no_hazard_rows():
     assert tx["share"] == 10 / 300
 
 
-def test_days_without_gkg_files_are_flagged_and_get_no_gap():
+def test_days_without_gkg_files_drop_out_of_the_gap():
     # Day 2 has no GKG counts at all but 100 deaths: comparing would invent a huge gap.
+    no_files = {
+        "article_count": None,
+        "observed_article_count": None,
+        "baseline_article_count": None,
+        "observed_baseline_article_count": None,
+        "gkg_files_received": 0,
+    }
     rows = [
         daily(article_count=10, deaths=1),
-        daily(
-            day=DAY + timedelta(days=1),
-            article_count=None,
-            observed_article_count=None,
-            baseline_article_count=None,
-            observed_baseline_article_count=None,
-            gkg_files_received=0,
-            deaths=100,
-        ),
+        daily(day=DAY + timedelta(days=1), deaths=100, **no_files),
         daily(state="NY", article_count=50, deaths=1),
+        # All of AZ's harm is on the missing day, so there is nothing to compare.
+        daily(state="AZ", day=DAY + timedelta(days=1), deaths=5, **no_files),
     ]
     tx = dd.state_gap_table(rows, "flood").set_index("state").loc["TX"]
     assert tx["articles"] == 10
+    assert tx["deaths"] == 101
     assert tx["partial_days"] == 0
     assert tx["missing_days"] == 1
     gaps = dd.coverage_gaps(rows).set_index("state")
-    assert pd.isna(gaps.loc["TX", "coverage_index"])
-    # The median comes from fully observed disasters only.
-    assert gaps.loc["NY", "typical"] == 50
-    assert gaps.loc["NY", "coverage_index"] == 1
+    # TX is scored on its observed day only: 10 articles for 1 death.
+    assert gaps.loc["TX", "deaths"] == 1
+    assert gaps.loc["TX", "articles_per_impact"] == 10
+    assert gaps.loc["TX", "missing_days"] == 1
+    assert gaps.loc["TX", "typical"] == 30
+    assert gaps.loc["NY", "coverage_index"] == 50 / 30
+    assert gaps.loc["AZ", "missing_days"] == 1
+    assert pd.isna(gaps.loc["AZ", "coverage_index"])
+
+
+def test_high_confidence_counts_flag_partial_days():
+    rows = [
+        daily(high_confidence_article_count=4),
+        daily(
+            day=DAY + timedelta(days=1),
+            article_count=None,
+            observed_article_count=7,
+            high_confidence_article_count=3,
+        ),
+    ]
+    tx = dd.state_gap_table(rows, "flood", high_confidence=True).iloc[0]
+    assert tx["articles"] == 7
+    assert tx["partial_days"] == 1
 
 
 def test_zero_median_leaves_every_index_blank():
