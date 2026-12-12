@@ -159,7 +159,12 @@ make train ARGS="--target high_confidence_article_count"   # once Bundle 8 fills
 
 Each model goes to `DATA_ROOT/models/<UTC timestamp>/` with `metadata.json` (features,
 coefficients, training range, and holdout RMSE and Poisson deviance next to a flat
-share-of-baseline guess). The metadata file is written last, so `load_latest_model()` skips
+share-of-baseline guess). The holdout comparator's rate is fitted on the training split,
+and both the holdout and in-sample rates are saved in metadata. Overlapping inputs replace
+whole date ranges, so removed hazard rows and empty dates cannot revive older observations.
+Keep each run under its `YYYY-MM-DD_YYYY-MM-DD` parent when copying it for `--input`;
+the loader rejects missing bounds or rows outside them. Later inputs win overlaps.
+The metadata file is written last, so `load_latest_model()` skips
 interrupted runs. Model files are read and written through Hadoop's FileSystem, so
 `DATA_ROOT` can be local, `hdfs://` or `gs://`. The stream job can call
 `load_latest_model(spark)` and `score_coverage(model, rows, source="live", model_version=...)`

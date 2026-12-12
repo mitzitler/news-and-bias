@@ -15,16 +15,17 @@ so a directory without it is an interrupted run and is never loaded.
 import json
 import math
 import os
+import re
 import sys
 from argparse import ArgumentParser
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from pyspark.ml import Pipeline, PipelineModel
 from pyspark.ml.feature import OneHotEncoder, StringIndexer, VectorAssembler
 from pyspark.ml.regression import GeneralizedLinearRegression
-from pyspark.sql import DataFrame, SparkSession, Window
+from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
 from news_and_bias.config import data_root
@@ -164,10 +165,14 @@ def build_pipeline(reg_param: float = 0.01, max_iter: int = 50) -> Pipeline:
     )
 
 
-def evaluate(scored: DataFrame) -> dict[str, float | int | None]:
+def baseline_rate(rows: DataFrame) -> float:
+    """Fit the flat share-of-baseline comparator on training rows only."""
+    return float(rows.agg(F.sum("label") / F.sum("baseline_article_count")).first()[0] or 0.0)
+
+
+def evaluate(scored: DataFrame, *, naive_rate: float) -> dict[str, float | int | None]:
     """RMSE, MAE and mean Poisson deviance of predictions, next to a share-of-baseline guess."""
-    rate = scored.agg(F.sum("label") / F.sum("baseline_article_count")).first()[0] or 0.0
-    naive = F.col("baseline_article_count") * F.lit(rate)
+    naive = F.col("baseline_article_count") * F.lit(naive_rate)
 
     def deviance(prediction):
         mu = F.greatest(prediction, F.lit(1e-9))
@@ -213,13 +218,16 @@ def train_model(
                 f"need at least {min_rows}. Run the batch over more dates."
             )
         holdout: dict[str, Any] | None = None
+        holdout_naive_rate: float | None = None
         if test_fraction > 0:
             train, test = rows.randomSplit([1 - test_fraction, test_fraction], seed=seed)
             if test.limit(1).count() and train.limit(1).count():
                 fitted = build_pipeline(reg_param).fit(train)
-                holdout = evaluate(fitted.transform(test))
+                holdout_naive_rate = baseline_rate(train)
+                holdout = evaluate(fitted.transform(test), naive_rate=holdout_naive_rate)
         model = build_pipeline(reg_param).fit(rows)
-        in_sample = evaluate(model.transform(rows))
+        full_naive_rate = baseline_rate(rows)
+        in_sample = evaluate(model.transform(rows), naive_rate=full_naive_rate)
         coverage = rows.agg(F.min("coverage_date"), F.max("coverage_date")).first()
         disaster_types = sorted(row[0] for row in rows.select("disaster_type").distinct().collect())
     finally:
@@ -251,7 +259,9 @@ def train_model(
         "coverage_date_max": str(coverage[1]),
         "disaster_types": disaster_types,
         "holdout_metrics": holdout,
+        "holdout_naive_rate": holdout_naive_rate,
         "in_sample_metrics": in_sample,
+        "in_sample_naive_rate": full_naive_rate,
         "sources": list(sources),
     }
     _write_text(
@@ -349,25 +359,34 @@ def discover_runs(spark: SparkSession, root: str | None = None) -> list[str]:
 
 
 def read_daily(spark: SparkSession, runs: Sequence[str]) -> DataFrame:
-    """Union the daily tables; where date ranges overlap, the later run in ``runs`` wins."""
+    """Later snapshots replace their entire declared date range, including empty dates.
+
+    Keep the batch layout <YYYY-MM-DD_YYYY-MM-DD>/run-<id>/daily when copying a run.
+    Row minima/maxima cannot describe an empty snapshot or its empty boundary dates.
+    """
     if not runs:
         raise ValueError("No batch runs to train on")
-    frames = []
-    for order, run in enumerate(runs):
+    daily = None
+    for run in runs:
         if not _exists(spark, f"{run.rstrip('/')}/daily/_SUCCESS"):
             raise ValueError(f"Incomplete daily output (missing _SUCCESS): {run}")
-        frames.append(
-            spark.read.parquet(f"{run.rstrip('/')}/daily").withColumn("_run_order", F.lit(order))
+        date_range = run.rstrip("/").rpartition("/")[0].rpartition("/")[2]
+        match = re.fullmatch(r"(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})", date_range)
+        if match is None:
+            raise ValueError(f"Run must keep its YYYY-MM-DD_YYYY-MM-DD parent directory: {run}")
+        start, end = (date.fromisoformat(value) for value in match.groups())
+        if start > end:
+            raise ValueError(f"Reversed batch date range: {date_range}")
+        frame = spark.read.parquet(f"{run.rstrip('/')}/daily")
+        in_range = F.col("coverage_date").between(start, end)
+        if frame.where(F.col("coverage_date").isNull() | ~in_range).limit(1).count():
+            raise ValueError(f"Daily rows outside the declared range {date_range}: {run}")
+        daily = (
+            frame
+            if daily is None
+            else daily.where(~in_range).unionByName(frame, allowMissingColumns=True)
         )
-    daily = frames[0]
-    for frame in frames[1:]:
-        daily = daily.unionByName(frame, allowMissingColumns=True)
-    newest = Window.partitionBy(*KEY_COLUMNS).orderBy(F.col("_run_order").desc())
-    return (
-        daily.withColumn("_rank", F.row_number().over(newest))
-        .where(F.col("_rank") == 1)
-        .drop("_rank", "_run_order")
-    )
+    return daily
 
 
 def _format_metrics(name: str, metrics: dict[str, Any] | None) -> str:

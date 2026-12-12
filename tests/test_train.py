@@ -8,7 +8,9 @@ import pytest
 from pyspark.sql import SparkSession
 
 from news_and_bias.batch.train import (
+    baseline_rate,
     discover_runs,
+    evaluate,
     latest_model_dir,
     load_latest_model,
     read_daily,
@@ -115,6 +117,9 @@ def test_train_save_load_and_score(spark, tmp_path):
     assert saved["holdout_metrics"]["rows"] > 0
     # The model should beat a flat share-of-baseline guess, since hazard and damage matter.
     holdout = saved["holdout_metrics"]
+    train, _ = training_rows(daily).randomSplit([0.8, 0.2], seed=42)
+    assert saved["holdout_naive_rate"] == pytest.approx(baseline_rate(train))
+    assert saved["in_sample_naive_rate"] == pytest.approx(baseline_rate(training_rows(daily)))
     assert holdout["mean_poisson_deviance"] < holdout["naive_mean_poisson_deviance"]
     assert saved["numeric_coefficients"]["log_baseline"] > 0
     assert saved["numeric_coefficients"]["log_damage_usd"] > 0
@@ -263,3 +268,65 @@ def test_historical_scores_round_trip_through_postgres(spark, tmp_path):
             assert sum(1 for row in stored if row["county_fips"] is not None) == 1
         finally:
             connection.rollback()
+
+
+def test_holdout_comparator_keeps_the_training_rate(spark):
+    train = spark.createDataFrame([(10.0, 100.0)], "label double, baseline_article_count double")
+    test = spark.createDataFrame(
+        [(100.0, 100.0, 10.0), (100.0, 100.0, 10.0)],
+        "label double, baseline_article_count double, prediction double",
+    )
+    rate = baseline_rate(train)
+    assert rate == 0.1
+    metrics = evaluate(test, naive_rate=rate)
+    assert metrics["naive_rmse"] == pytest.approx(90)
+    assert metrics["naive_mean_poisson_deviance"] == pytest.approx(metrics["mean_poisson_deviance"])
+
+
+def test_new_snapshot_removes_old_keys_and_empty_dates(spark, tmp_path):
+    schema = (
+        "state string, county_fips string, coverage_date date, "
+        "disaster_type string, article_count long"
+    )
+
+    def write(bounds, name, rows):
+        run = tmp_path / bounds / name
+        spark.createDataFrame(rows, schema).write.parquet(str(run / "daily"))
+        return run.as_uri()
+
+    old = write(
+        "2025-07-01_2025-07-31",
+        "run-old",
+        [
+            ("TX", None, date(2025, 7, 4), "flood", 9),
+            ("TX", None, date(2025, 7, 5), "thunderstorm_wind", 99),
+            ("TX", "48201", date(2025, 7, 5), "thunderstorm_wind", 40),
+            ("TX", None, date(2025, 7, 6), "heat", 8),
+            ("TX", None, date(2025, 7, 20), "flood", 7),
+        ],
+    )
+    new = write(
+        "2025-07-05_2025-07-19",
+        "run-new",
+        [
+            ("TX", None, date(2025, 7, 5), "severe_storm", 2),
+        ],
+    )
+    empty = write("2025-07-20_2025-07-20", "run-empty", [])
+    rows = read_daily(spark, [old, new, empty]).orderBy("coverage_date").collect()
+    assert [(r.coverage_date, r.disaster_type, r.article_count) for r in rows] == [
+        (date(2025, 7, 4), "flood", 9),
+        (date(2025, 7, 5), "severe_storm", 2),
+    ]
+    out_of_range = write(
+        "2025-07-01_2025-07-01",
+        "run-invalid",
+        [
+            ("TX", None, date(2025, 7, 2), "flood", 1),
+        ],
+    )
+    with pytest.raises(ValueError, match="outside the declared range"):
+        read_daily(spark, [out_of_range])
+    no_bounds = write("copied-run", "run-unknown", [])
+    with pytest.raises(ValueError, match="parent directory"):
+        read_daily(spark, [no_bounds])
