@@ -1,0 +1,16 @@
+{
+  "run_name": "run-62d6ec2b3d5a4798ba7b5416890669d6",
+  "daily_rows": 96531,
+  "daily_county_rows": 76953,
+  "followup_rows": 75165,
+  "followup_county_rows": 51870,
+  "all_geography_onset_cohorts": 5011,
+  "postgres": "PostgreSQL 16: two complete loads; exact row counts preserved after replay",
+  "checks": [
+    "five-digit county FIPS retained",
+    "hazard counts do not exceed news baselines",
+    "incomplete days retain null counts and baselines",
+    "every onset/geography/hazard cohort has exactly 15 distinct lags 0-14",
+    "Postgres exact row counts and replay"
+  ]
+}

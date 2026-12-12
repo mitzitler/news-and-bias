@@ -1,0 +1,1577 @@
+[
+  {
+    "disaster_type": "coastal_hazard",
+    "coverage_lag_days": 0,
+    "cohort_count": 11,
+    "mean_state_cohort_share": 0.010850387929900132,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "coastal_hazard",
+    "coverage_lag_days": 1,
+    "cohort_count": 11,
+    "mean_state_cohort_share": 0.01896856353826556,
+    "median_state_cohort_share": 0.0009940357852882703
+  },
+  {
+    "disaster_type": "coastal_hazard",
+    "coverage_lag_days": 2,
+    "cohort_count": 11,
+    "mean_state_cohort_share": 0.0195797151622649,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "coastal_hazard",
+    "coverage_lag_days": 3,
+    "cohort_count": 11,
+    "mean_state_cohort_share": 0.002561984254851818,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "coastal_hazard",
+    "coverage_lag_days": 4,
+    "cohort_count": 11,
+    "mean_state_cohort_share": 0.0009012405522971675,
+    "median_state_cohort_share": 0.0010976948408342481
+  },
+  {
+    "disaster_type": "coastal_hazard",
+    "coverage_lag_days": 5,
+    "cohort_count": 11,
+    "mean_state_cohort_share": 0.0012797329703643308,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "coastal_hazard",
+    "coverage_lag_days": 6,
+    "cohort_count": 11,
+    "mean_state_cohort_share": 0.0018110604006223252,
+    "median_state_cohort_share": 0.0005530973451327434
+  },
+  {
+    "disaster_type": "coastal_hazard",
+    "coverage_lag_days": 7,
+    "cohort_count": 11,
+    "mean_state_cohort_share": 0.0007297168641971684,
+    "median_state_cohort_share": 0.0005530973451327434
+  },
+  {
+    "disaster_type": "coastal_hazard",
+    "coverage_lag_days": 8,
+    "cohort_count": 11,
+    "mean_state_cohort_share": 0.0007858081598850476,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "coastal_hazard",
+    "coverage_lag_days": 9,
+    "cohort_count": 11,
+    "mean_state_cohort_share": 0.0005048782198921271,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "coastal_hazard",
+    "coverage_lag_days": 10,
+    "cohort_count": 11,
+    "mean_state_cohort_share": 0.0005930185287331101,
+    "median_state_cohort_share": 0.0005509641873278236
+  },
+  {
+    "disaster_type": "coastal_hazard",
+    "coverage_lag_days": 11,
+    "cohort_count": 11,
+    "mean_state_cohort_share": 0.0006247411474826764,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "coastal_hazard",
+    "coverage_lag_days": 12,
+    "cohort_count": 11,
+    "mean_state_cohort_share": 0.0009723120234281665,
+    "median_state_cohort_share": 0.0005271481286241434
+  },
+  {
+    "disaster_type": "coastal_hazard",
+    "coverage_lag_days": 13,
+    "cohort_count": 11,
+    "mean_state_cohort_share": 0.00034081285791272113,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "coastal_hazard",
+    "coverage_lag_days": 14,
+    "cohort_count": 11,
+    "mean_state_cohort_share": 0.00018954367975053296,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "debris_flow",
+    "coverage_lag_days": 0,
+    "cohort_count": 13,
+    "mean_state_cohort_share": 0.0030670958311789696,
+    "median_state_cohort_share": 0.0012368583797155227
+  },
+  {
+    "disaster_type": "debris_flow",
+    "coverage_lag_days": 1,
+    "cohort_count": 13,
+    "mean_state_cohort_share": 0.0034717174658709495,
+    "median_state_cohort_share": 0.001514386673397274
+  },
+  {
+    "disaster_type": "debris_flow",
+    "coverage_lag_days": 2,
+    "cohort_count": 13,
+    "mean_state_cohort_share": 0.002269009941125368,
+    "median_state_cohort_share": 0.001447178002894356
+  },
+  {
+    "disaster_type": "debris_flow",
+    "coverage_lag_days": 3,
+    "cohort_count": 13,
+    "mean_state_cohort_share": 0.0035396935066666847,
+    "median_state_cohort_share": 0.0015290519877675841
+  },
+  {
+    "disaster_type": "debris_flow",
+    "coverage_lag_days": 4,
+    "cohort_count": 13,
+    "mean_state_cohort_share": 0.0017351261395808168,
+    "median_state_cohort_share": 0.000547945205479452
+  },
+  {
+    "disaster_type": "debris_flow",
+    "coverage_lag_days": 5,
+    "cohort_count": 13,
+    "mean_state_cohort_share": 0.008874180088783283,
+    "median_state_cohort_share": 0.0013432527381690431
+  },
+  {
+    "disaster_type": "debris_flow",
+    "coverage_lag_days": 6,
+    "cohort_count": 13,
+    "mean_state_cohort_share": 0.0022144839180580638,
+    "median_state_cohort_share": 0.0013652593992858643
+  },
+  {
+    "disaster_type": "debris_flow",
+    "coverage_lag_days": 7,
+    "cohort_count": 13,
+    "mean_state_cohort_share": 0.009061960544181704,
+    "median_state_cohort_share": 0.0005524861878453039
+  },
+  {
+    "disaster_type": "debris_flow",
+    "coverage_lag_days": 8,
+    "cohort_count": 13,
+    "mean_state_cohort_share": 0.0026960930777419874,
+    "median_state_cohort_share": 0.0006188118811881188
+  },
+  {
+    "disaster_type": "debris_flow",
+    "coverage_lag_days": 9,
+    "cohort_count": 13,
+    "mean_state_cohort_share": 0.0037387280219569655,
+    "median_state_cohort_share": 0.0011276075925577898
+  },
+  {
+    "disaster_type": "debris_flow",
+    "coverage_lag_days": 10,
+    "cohort_count": 13,
+    "mean_state_cohort_share": 0.006293060170544088,
+    "median_state_cohort_share": 0.001514386673397274
+  },
+  {
+    "disaster_type": "debris_flow",
+    "coverage_lag_days": 11,
+    "cohort_count": 13,
+    "mean_state_cohort_share": 0.0032776313133744107,
+    "median_state_cohort_share": 0.0004522840343735866
+  },
+  {
+    "disaster_type": "debris_flow",
+    "coverage_lag_days": 12,
+    "cohort_count": 13,
+    "mean_state_cohort_share": 0.001546590711347501,
+    "median_state_cohort_share": 0.0010384215991692627
+  },
+  {
+    "disaster_type": "debris_flow",
+    "coverage_lag_days": 13,
+    "cohort_count": 13,
+    "mean_state_cohort_share": 0.001824271523102465,
+    "median_state_cohort_share": 0.0010460251046025104
+  },
+  {
+    "disaster_type": "debris_flow",
+    "coverage_lag_days": 14,
+    "cohort_count": 13,
+    "mean_state_cohort_share": 0.00207780577864,
+    "median_state_cohort_share": 0.000619642672725395
+  },
+  {
+    "disaster_type": "drought",
+    "coverage_lag_days": 0,
+    "cohort_count": 5,
+    "mean_state_cohort_share": 0.004085295117191296,
+    "median_state_cohort_share": 0.0020901068276823038
+  },
+  {
+    "disaster_type": "drought",
+    "coverage_lag_days": 1,
+    "cohort_count": 5,
+    "mean_state_cohort_share": 0.004701139643393125,
+    "median_state_cohort_share": 0.0035496957403651115
+  },
+  {
+    "disaster_type": "drought",
+    "coverage_lag_days": 2,
+    "cohort_count": 5,
+    "mean_state_cohort_share": 0.03258430440671384,
+    "median_state_cohort_share": 0.009086320040383645
+  },
+  {
+    "disaster_type": "drought",
+    "coverage_lag_days": 3,
+    "cohort_count": 5,
+    "mean_state_cohort_share": 0.009391563999599114,
+    "median_state_cohort_share": 0.005619950825430277
+  },
+  {
+    "disaster_type": "drought",
+    "coverage_lag_days": 4,
+    "cohort_count": 5,
+    "mean_state_cohort_share": 0.00292790497444361,
+    "median_state_cohort_share": 0.0011551790527531767
+  },
+  {
+    "disaster_type": "drought",
+    "coverage_lag_days": 5,
+    "cohort_count": 5,
+    "mean_state_cohort_share": 0.006973991878931818,
+    "median_state_cohort_share": 0.005921539600296077
+  },
+  {
+    "disaster_type": "drought",
+    "coverage_lag_days": 6,
+    "cohort_count": 5,
+    "mean_state_cohort_share": 0.014103217331677811,
+    "median_state_cohort_share": 0.006871035940803382
+  },
+  {
+    "disaster_type": "drought",
+    "coverage_lag_days": 7,
+    "cohort_count": 5,
+    "mean_state_cohort_share": 0.008301973029439897,
+    "median_state_cohort_share": 0.010291595197255575
+  },
+  {
+    "disaster_type": "drought",
+    "coverage_lag_days": 8,
+    "cohort_count": 5,
+    "mean_state_cohort_share": 0.0088858616487675,
+    "median_state_cohort_share": 0.007662835249042145
+  },
+  {
+    "disaster_type": "drought",
+    "coverage_lag_days": 9,
+    "cohort_count": 5,
+    "mean_state_cohort_share": 0.02071812645413481,
+    "median_state_cohort_share": 0.01248513674197384
+  },
+  {
+    "disaster_type": "drought",
+    "coverage_lag_days": 10,
+    "cohort_count": 5,
+    "mean_state_cohort_share": 0.012049737375325924,
+    "median_state_cohort_share": 0.011761938367442954
+  },
+  {
+    "disaster_type": "drought",
+    "coverage_lag_days": 11,
+    "cohort_count": 5,
+    "mean_state_cohort_share": 0.007928126803351206,
+    "median_state_cohort_share": 0.007277538868673503
+  },
+  {
+    "disaster_type": "drought",
+    "coverage_lag_days": 12,
+    "cohort_count": 5,
+    "mean_state_cohort_share": 0.01475575848573021,
+    "median_state_cohort_share": 0.01829652996845426
+  },
+  {
+    "disaster_type": "drought",
+    "coverage_lag_days": 13,
+    "cohort_count": 5,
+    "mean_state_cohort_share": 0.01961397511527175,
+    "median_state_cohort_share": 0.02560819462227913
+  },
+  {
+    "disaster_type": "drought",
+    "coverage_lag_days": 14,
+    "cohort_count": 5,
+    "mean_state_cohort_share": 0.019789334148229632,
+    "median_state_cohort_share": 0.01893821794473766
+  },
+  {
+    "disaster_type": "dust",
+    "coverage_lag_days": 0,
+    "cohort_count": 14,
+    "mean_state_cohort_share": 0.000300405654326511,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "dust",
+    "coverage_lag_days": 1,
+    "cohort_count": 14,
+    "mean_state_cohort_share": 0.000556858572571765,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "dust",
+    "coverage_lag_days": 2,
+    "cohort_count": 14,
+    "mean_state_cohort_share": 0.0004693397762669152,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "dust",
+    "coverage_lag_days": 3,
+    "cohort_count": 14,
+    "mean_state_cohort_share": 0.00015066692011412143,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "dust",
+    "coverage_lag_days": 4,
+    "cohort_count": 14,
+    "mean_state_cohort_share": 0.0006619598309591943,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "dust",
+    "coverage_lag_days": 5,
+    "cohort_count": 14,
+    "mean_state_cohort_share": 0.0008205568240572914,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "dust",
+    "coverage_lag_days": 6,
+    "cohort_count": 14,
+    "mean_state_cohort_share": 0.0007935343295351001,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "dust",
+    "coverage_lag_days": 7,
+    "cohort_count": 14,
+    "mean_state_cohort_share": 0.0002918454642910151,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "dust",
+    "coverage_lag_days": 8,
+    "cohort_count": 14,
+    "mean_state_cohort_share": 0.00019355946110124377,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "dust",
+    "coverage_lag_days": 9,
+    "cohort_count": 14,
+    "mean_state_cohort_share": 0.0004402753669945667,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "dust",
+    "coverage_lag_days": 10,
+    "cohort_count": 14,
+    "mean_state_cohort_share": 0.00031703853241449347,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "dust",
+    "coverage_lag_days": 11,
+    "cohort_count": 14,
+    "mean_state_cohort_share": 0.0003121248946611742,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "dust",
+    "coverage_lag_days": 12,
+    "cohort_count": 14,
+    "mean_state_cohort_share": 0.0014978101889988593,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "dust",
+    "coverage_lag_days": 13,
+    "cohort_count": 14,
+    "mean_state_cohort_share": 0.0004914996010483358,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "dust",
+    "coverage_lag_days": 14,
+    "cohort_count": 14,
+    "mean_state_cohort_share": 0.0007447704430231041,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "flood",
+    "coverage_lag_days": 0,
+    "cohort_count": 294,
+    "mean_state_cohort_share": 0.09144658144614548,
+    "median_state_cohort_share": 0.056338028169014086
+  },
+  {
+    "disaster_type": "flood",
+    "coverage_lag_days": 1,
+    "cohort_count": 294,
+    "mean_state_cohort_share": 0.09044105381464597,
+    "median_state_cohort_share": 0.057352941176470586
+  },
+  {
+    "disaster_type": "flood",
+    "coverage_lag_days": 2,
+    "cohort_count": 294,
+    "mean_state_cohort_share": 0.091023978579326,
+    "median_state_cohort_share": 0.05239520958083832
+  },
+  {
+    "disaster_type": "flood",
+    "coverage_lag_days": 3,
+    "cohort_count": 294,
+    "mean_state_cohort_share": 0.08425952198525764,
+    "median_state_cohort_share": 0.048723897911832945
+  },
+  {
+    "disaster_type": "flood",
+    "coverage_lag_days": 4,
+    "cohort_count": 294,
+    "mean_state_cohort_share": 0.0704918644086325,
+    "median_state_cohort_share": 0.04622203461376108
+  },
+  {
+    "disaster_type": "flood",
+    "coverage_lag_days": 5,
+    "cohort_count": 294,
+    "mean_state_cohort_share": 0.07257255099158492,
+    "median_state_cohort_share": 0.04308797127468582
+  },
+  {
+    "disaster_type": "flood",
+    "coverage_lag_days": 6,
+    "cohort_count": 294,
+    "mean_state_cohort_share": 0.06937167928914208,
+    "median_state_cohort_share": 0.04097350585335798
+  },
+  {
+    "disaster_type": "flood",
+    "coverage_lag_days": 7,
+    "cohort_count": 294,
+    "mean_state_cohort_share": 0.06705879882977524,
+    "median_state_cohort_share": 0.04
+  },
+  {
+    "disaster_type": "flood",
+    "coverage_lag_days": 8,
+    "cohort_count": 294,
+    "mean_state_cohort_share": 0.061639919652100444,
+    "median_state_cohort_share": 0.036544850498338874
+  },
+  {
+    "disaster_type": "flood",
+    "coverage_lag_days": 9,
+    "cohort_count": 294,
+    "mean_state_cohort_share": 0.058455821941343716,
+    "median_state_cohort_share": 0.03375527426160337
+  },
+  {
+    "disaster_type": "flood",
+    "coverage_lag_days": 10,
+    "cohort_count": 294,
+    "mean_state_cohort_share": 0.05496602647480925,
+    "median_state_cohort_share": 0.03065134099616858
+  },
+  {
+    "disaster_type": "flood",
+    "coverage_lag_days": 11,
+    "cohort_count": 294,
+    "mean_state_cohort_share": 0.05752752047051249,
+    "median_state_cohort_share": 0.03305785123966942
+  },
+  {
+    "disaster_type": "flood",
+    "coverage_lag_days": 12,
+    "cohort_count": 294,
+    "mean_state_cohort_share": 0.05443545824349394,
+    "median_state_cohort_share": 0.030389363722697058
+  },
+  {
+    "disaster_type": "flood",
+    "coverage_lag_days": 13,
+    "cohort_count": 294,
+    "mean_state_cohort_share": 0.04765702616077398,
+    "median_state_cohort_share": 0.028017241379310345
+  },
+  {
+    "disaster_type": "flood",
+    "coverage_lag_days": 14,
+    "cohort_count": 294,
+    "mean_state_cohort_share": 0.04621150348380941,
+    "median_state_cohort_share": 0.029498525073746312
+  },
+  {
+    "disaster_type": "fog",
+    "coverage_lag_days": 0,
+    "cohort_count": 9,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "fog",
+    "coverage_lag_days": 1,
+    "cohort_count": 9,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "fog",
+    "coverage_lag_days": 2,
+    "cohort_count": 9,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "fog",
+    "coverage_lag_days": 3,
+    "cohort_count": 9,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "fog",
+    "coverage_lag_days": 4,
+    "cohort_count": 9,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "fog",
+    "coverage_lag_days": 5,
+    "cohort_count": 9,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "fog",
+    "coverage_lag_days": 6,
+    "cohort_count": 9,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "fog",
+    "coverage_lag_days": 7,
+    "cohort_count": 9,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "fog",
+    "coverage_lag_days": 8,
+    "cohort_count": 9,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "fog",
+    "coverage_lag_days": 9,
+    "cohort_count": 9,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "fog",
+    "coverage_lag_days": 10,
+    "cohort_count": 9,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "fog",
+    "coverage_lag_days": 11,
+    "cohort_count": 9,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "fog",
+    "coverage_lag_days": 12,
+    "cohort_count": 9,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "fog",
+    "coverage_lag_days": 13,
+    "cohort_count": 9,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "fog",
+    "coverage_lag_days": 14,
+    "cohort_count": 9,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "hail",
+    "coverage_lag_days": 0,
+    "cohort_count": 189,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "hail",
+    "coverage_lag_days": 1,
+    "cohort_count": 189,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "hail",
+    "coverage_lag_days": 2,
+    "cohort_count": 189,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "hail",
+    "coverage_lag_days": 3,
+    "cohort_count": 189,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "hail",
+    "coverage_lag_days": 4,
+    "cohort_count": 189,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "hail",
+    "coverage_lag_days": 5,
+    "cohort_count": 189,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "hail",
+    "coverage_lag_days": 6,
+    "cohort_count": 189,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "hail",
+    "coverage_lag_days": 7,
+    "cohort_count": 189,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "hail",
+    "coverage_lag_days": 8,
+    "cohort_count": 189,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "hail",
+    "coverage_lag_days": 9,
+    "cohort_count": 189,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "hail",
+    "coverage_lag_days": 10,
+    "cohort_count": 189,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "hail",
+    "coverage_lag_days": 11,
+    "cohort_count": 189,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "hail",
+    "coverage_lag_days": 12,
+    "cohort_count": 189,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "hail",
+    "coverage_lag_days": 13,
+    "cohort_count": 189,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "hail",
+    "coverage_lag_days": 14,
+    "cohort_count": 189,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "heat",
+    "coverage_lag_days": 0,
+    "cohort_count": 219,
+    "mean_state_cohort_share": 0.021160670730571478,
+    "median_state_cohort_share": 0.00794912559618442
+  },
+  {
+    "disaster_type": "heat",
+    "coverage_lag_days": 1,
+    "cohort_count": 219,
+    "mean_state_cohort_share": 0.021401026149826276,
+    "median_state_cohort_share": 0.007731958762886598
+  },
+  {
+    "disaster_type": "heat",
+    "coverage_lag_days": 2,
+    "cohort_count": 219,
+    "mean_state_cohort_share": 0.019121241207416536,
+    "median_state_cohort_share": 0.007476635514018692
+  },
+  {
+    "disaster_type": "heat",
+    "coverage_lag_days": 3,
+    "cohort_count": 219,
+    "mean_state_cohort_share": 0.017536393974426353,
+    "median_state_cohort_share": 0.006978367062107467
+  },
+  {
+    "disaster_type": "heat",
+    "coverage_lag_days": 4,
+    "cohort_count": 219,
+    "mean_state_cohort_share": 0.015756025176165096,
+    "median_state_cohort_share": 0.006172839506172839
+  },
+  {
+    "disaster_type": "heat",
+    "coverage_lag_days": 5,
+    "cohort_count": 219,
+    "mean_state_cohort_share": 0.016483960167373142,
+    "median_state_cohort_share": 0.00569620253164557
+  },
+  {
+    "disaster_type": "heat",
+    "coverage_lag_days": 6,
+    "cohort_count": 219,
+    "mean_state_cohort_share": 0.014407416481024119,
+    "median_state_cohort_share": 0.005574136008918618
+  },
+  {
+    "disaster_type": "heat",
+    "coverage_lag_days": 7,
+    "cohort_count": 219,
+    "mean_state_cohort_share": 0.012280115082634015,
+    "median_state_cohort_share": 0.004331348132106118
+  },
+  {
+    "disaster_type": "heat",
+    "coverage_lag_days": 8,
+    "cohort_count": 219,
+    "mean_state_cohort_share": 0.010289912063236548,
+    "median_state_cohort_share": 0.003605769230769231
+  },
+  {
+    "disaster_type": "heat",
+    "coverage_lag_days": 9,
+    "cohort_count": 219,
+    "mean_state_cohort_share": 0.009546011450905277,
+    "median_state_cohort_share": 0.00298804780876494
+  },
+  {
+    "disaster_type": "heat",
+    "coverage_lag_days": 10,
+    "cohort_count": 219,
+    "mean_state_cohort_share": 0.00856975671521335,
+    "median_state_cohort_share": 0.002946127946127946
+  },
+  {
+    "disaster_type": "heat",
+    "coverage_lag_days": 11,
+    "cohort_count": 219,
+    "mean_state_cohort_share": 0.00840324461174099,
+    "median_state_cohort_share": 0.002577319587628866
+  },
+  {
+    "disaster_type": "heat",
+    "coverage_lag_days": 12,
+    "cohort_count": 219,
+    "mean_state_cohort_share": 0.007542276368674453,
+    "median_state_cohort_share": 0.0024009603841536613
+  },
+  {
+    "disaster_type": "heat",
+    "coverage_lag_days": 13,
+    "cohort_count": 219,
+    "mean_state_cohort_share": 0.0064913653517439775,
+    "median_state_cohort_share": 0.0024968789013732834
+  },
+  {
+    "disaster_type": "heat",
+    "coverage_lag_days": 14,
+    "cohort_count": 219,
+    "mean_state_cohort_share": 0.005191403351590668,
+    "median_state_cohort_share": 0.0019212295869356388
+  },
+  {
+    "disaster_type": "heavy_rain",
+    "coverage_lag_days": 0,
+    "cohort_count": 26,
+    "mean_state_cohort_share": 0.041629800132453806,
+    "median_state_cohort_share": 0.011630199093238714
+  },
+  {
+    "disaster_type": "heavy_rain",
+    "coverage_lag_days": 1,
+    "cohort_count": 26,
+    "mean_state_cohort_share": 0.024784717255794144,
+    "median_state_cohort_share": 0.011630199093238714
+  },
+  {
+    "disaster_type": "heavy_rain",
+    "coverage_lag_days": 2,
+    "cohort_count": 26,
+    "mean_state_cohort_share": 0.020767979178333843,
+    "median_state_cohort_share": 0.00819672131147541
+  },
+  {
+    "disaster_type": "heavy_rain",
+    "coverage_lag_days": 3,
+    "cohort_count": 26,
+    "mean_state_cohort_share": 0.02700998325523527,
+    "median_state_cohort_share": 0.006031882809133994
+  },
+  {
+    "disaster_type": "heavy_rain",
+    "coverage_lag_days": 4,
+    "cohort_count": 26,
+    "mean_state_cohort_share": 0.011934196227578917,
+    "median_state_cohort_share": 0.006031882809133994
+  },
+  {
+    "disaster_type": "heavy_rain",
+    "coverage_lag_days": 5,
+    "cohort_count": 26,
+    "mean_state_cohort_share": 0.011214624312757186,
+    "median_state_cohort_share": 0.004807692307692308
+  },
+  {
+    "disaster_type": "heavy_rain",
+    "coverage_lag_days": 6,
+    "cohort_count": 26,
+    "mean_state_cohort_share": 0.015866919654970328,
+    "median_state_cohort_share": 0.009134615384615385
+  },
+  {
+    "disaster_type": "heavy_rain",
+    "coverage_lag_days": 7,
+    "cohort_count": 26,
+    "mean_state_cohort_share": 0.01072132467729004,
+    "median_state_cohort_share": 0.004961958319550115
+  },
+  {
+    "disaster_type": "heavy_rain",
+    "coverage_lag_days": 8,
+    "cohort_count": 26,
+    "mean_state_cohort_share": 0.014267649329043213,
+    "median_state_cohort_share": 0.004807692307692308
+  },
+  {
+    "disaster_type": "heavy_rain",
+    "coverage_lag_days": 9,
+    "cohort_count": 26,
+    "mean_state_cohort_share": 0.010895636352180839,
+    "median_state_cohort_share": 0.002455610124669437
+  },
+  {
+    "disaster_type": "heavy_rain",
+    "coverage_lag_days": 10,
+    "cohort_count": 26,
+    "mean_state_cohort_share": 0.013505600074498999,
+    "median_state_cohort_share": 0.004961958319550115
+  },
+  {
+    "disaster_type": "heavy_rain",
+    "coverage_lag_days": 11,
+    "cohort_count": 26,
+    "mean_state_cohort_share": 0.016022272229249755,
+    "median_state_cohort_share": 0.007912355447352405
+  },
+  {
+    "disaster_type": "heavy_rain",
+    "coverage_lag_days": 12,
+    "cohort_count": 26,
+    "mean_state_cohort_share": 0.021813076676577916,
+    "median_state_cohort_share": 0.006211180124223602
+  },
+  {
+    "disaster_type": "heavy_rain",
+    "coverage_lag_days": 13,
+    "cohort_count": 26,
+    "mean_state_cohort_share": 0.00893021781108146,
+    "median_state_cohort_share": 0.003711952487008166
+  },
+  {
+    "disaster_type": "heavy_rain",
+    "coverage_lag_days": 14,
+    "cohort_count": 26,
+    "mean_state_cohort_share": 0.011291738961838256,
+    "median_state_cohort_share": 0.004615739672282483
+  },
+  {
+    "disaster_type": "lightning",
+    "coverage_lag_days": 0,
+    "cohort_count": 53,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "lightning",
+    "coverage_lag_days": 1,
+    "cohort_count": 53,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "lightning",
+    "coverage_lag_days": 2,
+    "cohort_count": 53,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "lightning",
+    "coverage_lag_days": 3,
+    "cohort_count": 53,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "lightning",
+    "coverage_lag_days": 4,
+    "cohort_count": 53,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "lightning",
+    "coverage_lag_days": 5,
+    "cohort_count": 53,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "lightning",
+    "coverage_lag_days": 6,
+    "cohort_count": 53,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "lightning",
+    "coverage_lag_days": 7,
+    "cohort_count": 53,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "lightning",
+    "coverage_lag_days": 8,
+    "cohort_count": 53,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "lightning",
+    "coverage_lag_days": 9,
+    "cohort_count": 53,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "lightning",
+    "coverage_lag_days": 10,
+    "cohort_count": 53,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "lightning",
+    "coverage_lag_days": 11,
+    "cohort_count": 53,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "lightning",
+    "coverage_lag_days": 12,
+    "cohort_count": 53,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "lightning",
+    "coverage_lag_days": 13,
+    "cohort_count": 53,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "lightning",
+    "coverage_lag_days": 14,
+    "cohort_count": 53,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "thunderstorm_wind",
+    "coverage_lag_days": 0,
+    "cohort_count": 485,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "thunderstorm_wind",
+    "coverage_lag_days": 1,
+    "cohort_count": 485,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "thunderstorm_wind",
+    "coverage_lag_days": 2,
+    "cohort_count": 485,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "thunderstorm_wind",
+    "coverage_lag_days": 3,
+    "cohort_count": 485,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "thunderstorm_wind",
+    "coverage_lag_days": 4,
+    "cohort_count": 485,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "thunderstorm_wind",
+    "coverage_lag_days": 5,
+    "cohort_count": 485,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "thunderstorm_wind",
+    "coverage_lag_days": 6,
+    "cohort_count": 485,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "thunderstorm_wind",
+    "coverage_lag_days": 7,
+    "cohort_count": 485,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "thunderstorm_wind",
+    "coverage_lag_days": 8,
+    "cohort_count": 485,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "thunderstorm_wind",
+    "coverage_lag_days": 9,
+    "cohort_count": 485,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "thunderstorm_wind",
+    "coverage_lag_days": 10,
+    "cohort_count": 485,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "thunderstorm_wind",
+    "coverage_lag_days": 11,
+    "cohort_count": 485,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "thunderstorm_wind",
+    "coverage_lag_days": 12,
+    "cohort_count": 485,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "thunderstorm_wind",
+    "coverage_lag_days": 13,
+    "cohort_count": 485,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "thunderstorm_wind",
+    "coverage_lag_days": 14,
+    "cohort_count": 485,
+    "mean_state_cohort_share": 0.0,
+    "median_state_cohort_share": 0.0
+  },
+  {
+    "disaster_type": "tornado",
+    "coverage_lag_days": 0,
+    "cohort_count": 72,
+    "mean_state_cohort_share": 0.031109587123169025,
+    "median_state_cohort_share": 0.011335012594458438
+  },
+  {
+    "disaster_type": "tornado",
+    "coverage_lag_days": 1,
+    "cohort_count": 72,
+    "mean_state_cohort_share": 0.02284788528349736,
+    "median_state_cohort_share": 0.008032128514056224
+  },
+  {
+    "disaster_type": "tornado",
+    "coverage_lag_days": 2,
+    "cohort_count": 72,
+    "mean_state_cohort_share": 0.01980140531425599,
+    "median_state_cohort_share": 0.008581524482584554
+  },
+  {
+    "disaster_type": "tornado",
+    "coverage_lag_days": 3,
+    "cohort_count": 72,
+    "mean_state_cohort_share": 0.017365755163701698,
+    "median_state_cohort_share": 0.01
+  },
+  {
+    "disaster_type": "tornado",
+    "coverage_lag_days": 4,
+    "cohort_count": 72,
+    "mean_state_cohort_share": 0.015032426027448413,
+    "median_state_cohort_share": 0.008565310492505354
+  },
+  {
+    "disaster_type": "tornado",
+    "coverage_lag_days": 5,
+    "cohort_count": 72,
+    "mean_state_cohort_share": 0.01619802959883627,
+    "median_state_cohort_share": 0.006557377049180328
+  },
+  {
+    "disaster_type": "tornado",
+    "coverage_lag_days": 6,
+    "cohort_count": 72,
+    "mean_state_cohort_share": 0.013272840202364886,
+    "median_state_cohort_share": 0.00680786686838124
+  },
+  {
+    "disaster_type": "tornado",
+    "coverage_lag_days": 7,
+    "cohort_count": 72,
+    "mean_state_cohort_share": 0.012737831141135482,
+    "median_state_cohort_share": 0.008244023083264633
+  },
+  {
+    "disaster_type": "tornado",
+    "coverage_lag_days": 8,
+    "cohort_count": 72,
+    "mean_state_cohort_share": 0.017000122111218072,
+    "median_state_cohort_share": 0.006622516556291391
+  },
+  {
+    "disaster_type": "tornado",
+    "coverage_lag_days": 9,
+    "cohort_count": 72,
+    "mean_state_cohort_share": 0.0175764582782691,
+    "median_state_cohort_share": 0.007532956685499058
+  },
+  {
+    "disaster_type": "tornado",
+    "coverage_lag_days": 10,
+    "cohort_count": 72,
+    "mean_state_cohort_share": 0.021461940162962222,
+    "median_state_cohort_share": 0.01090909090909091
+  },
+  {
+    "disaster_type": "tornado",
+    "coverage_lag_days": 11,
+    "cohort_count": 72,
+    "mean_state_cohort_share": 0.013720580387222965,
+    "median_state_cohort_share": 0.009814612868047983
+  },
+  {
+    "disaster_type": "tornado",
+    "coverage_lag_days": 12,
+    "cohort_count": 72,
+    "mean_state_cohort_share": 0.016251713268952122,
+    "median_state_cohort_share": 0.006211180124223602
+  },
+  {
+    "disaster_type": "tornado",
+    "coverage_lag_days": 13,
+    "cohort_count": 72,
+    "mean_state_cohort_share": 0.022682854021525978,
+    "median_state_cohort_share": 0.00749063670411985
+  },
+  {
+    "disaster_type": "tornado",
+    "coverage_lag_days": 14,
+    "cohort_count": 72,
+    "mean_state_cohort_share": 0.019958455503094573,
+    "median_state_cohort_share": 0.007527640555163491
+  },
+  {
+    "disaster_type": "tsunami",
+    "coverage_lag_days": 0,
+    "cohort_count": 3,
+    "mean_state_cohort_share": 0.38026854945455274,
+    "median_state_cohort_share": 0.23547328959700095
+  },
+  {
+    "disaster_type": "tsunami",
+    "coverage_lag_days": 1,
+    "cohort_count": 3,
+    "mean_state_cohort_share": 0.19339536861592396,
+    "median_state_cohort_share": 0.04846749390179234
+  },
+  {
+    "disaster_type": "tsunami",
+    "coverage_lag_days": 2,
+    "cohort_count": 3,
+    "mean_state_cohort_share": 0.09919346526656285,
+    "median_state_cohort_share": 0.028911375514288892
+  },
+  {
+    "disaster_type": "tsunami",
+    "coverage_lag_days": 3,
+    "cohort_count": 3,
+    "mean_state_cohort_share": 0.09063590944570271,
+    "median_state_cohort_share": 0.08228659318123559
+  },
+  {
+    "disaster_type": "tsunami",
+    "coverage_lag_days": 4,
+    "cohort_count": 3,
+    "mean_state_cohort_share": 0.26481097306079365,
+    "median_state_cohort_share": 0.08228659318123559
+  },
+  {
+    "disaster_type": "tsunami",
+    "coverage_lag_days": 5,
+    "cohort_count": 3,
+    "mean_state_cohort_share": 0.13992650883094068,
+    "median_state_cohort_share": 0.025739865705048496
+  },
+  {
+    "disaster_type": "tsunami",
+    "coverage_lag_days": 6,
+    "cohort_count": 3,
+    "mean_state_cohort_share": 0.07267053753386071,
+    "median_state_cohort_share": 0.013949163050216987
+  },
+  {
+    "disaster_type": "tsunami",
+    "coverage_lag_days": 7,
+    "cohort_count": 3,
+    "mean_state_cohort_share": 0.04080989832940618,
+    "median_state_cohort_share": 0.01260239445494644
+  },
+  {
+    "disaster_type": "tsunami",
+    "coverage_lag_days": 8,
+    "cohort_count": 3,
+    "mean_state_cohort_share": 0.004094454727020432,
+    "median_state_cohort_share": 0.0014288630332720963
+  },
+  {
+    "disaster_type": "tsunami",
+    "coverage_lag_days": 9,
+    "cohort_count": 3,
+    "mean_state_cohort_share": 0.006916634105819965,
+    "median_state_cohort_share": 0.0013407590759075907
+  },
+  {
+    "disaster_type": "tsunami",
+    "coverage_lag_days": 10,
+    "cohort_count": 3,
+    "mean_state_cohort_share": 0.026313908909972584,
+    "median_state_cohort_share": 0.03643480879253237
+  },
+  {
+    "disaster_type": "tsunami",
+    "coverage_lag_days": 11,
+    "cohort_count": 3,
+    "mean_state_cohort_share": 0.09691113963619828,
+    "median_state_cohort_share": 0.03643480879253237
+  },
+  {
+    "disaster_type": "tsunami",
+    "coverage_lag_days": 12,
+    "cohort_count": 3,
+    "mean_state_cohort_share": 0.0077287408991903095,
+    "median_state_cohort_share": 0.0062836624775583485
+  },
+  {
+    "disaster_type": "tsunami",
+    "coverage_lag_days": 13,
+    "cohort_count": 3,
+    "mean_state_cohort_share": 0.03560055264464706,
+    "median_state_cohort_share": 0.012603950103950105
+  },
+  {
+    "disaster_type": "tsunami",
+    "coverage_lag_days": 14,
+    "cohort_count": 3,
+    "mean_state_cohort_share": 0.009680990685644411,
+    "median_state_cohort_share": 0.002861230329041488
+  },
+  {
+    "disaster_type": "wildfire",
+    "coverage_lag_days": 0,
+    "cohort_count": 35,
+    "mean_state_cohort_share": 0.05106625144866979,
+    "median_state_cohort_share": 0.03939008894536213
+  },
+  {
+    "disaster_type": "wildfire",
+    "coverage_lag_days": 1,
+    "cohort_count": 35,
+    "mean_state_cohort_share": 0.047356758979428676,
+    "median_state_cohort_share": 0.045581395348837206
+  },
+  {
+    "disaster_type": "wildfire",
+    "coverage_lag_days": 2,
+    "cohort_count": 35,
+    "mean_state_cohort_share": 0.05192255924963261,
+    "median_state_cohort_share": 0.037714285714285714
+  },
+  {
+    "disaster_type": "wildfire",
+    "coverage_lag_days": 3,
+    "cohort_count": 35,
+    "mean_state_cohort_share": 0.04547433662085174,
+    "median_state_cohort_share": 0.038929440389294405
+  },
+  {
+    "disaster_type": "wildfire",
+    "coverage_lag_days": 4,
+    "cohort_count": 35,
+    "mean_state_cohort_share": 0.05847841859049488,
+    "median_state_cohort_share": 0.03634528016153458
+  },
+  {
+    "disaster_type": "wildfire",
+    "coverage_lag_days": 5,
+    "cohort_count": 35,
+    "mean_state_cohort_share": 0.045453497862976956,
+    "median_state_cohort_share": 0.03308823529411765
+  },
+  {
+    "disaster_type": "wildfire",
+    "coverage_lag_days": 6,
+    "cohort_count": 35,
+    "mean_state_cohort_share": 0.04170383689283955,
+    "median_state_cohort_share": 0.03939008894536213
+  },
+  {
+    "disaster_type": "wildfire",
+    "coverage_lag_days": 7,
+    "cohort_count": 35,
+    "mean_state_cohort_share": 0.04763062498147666,
+    "median_state_cohort_share": 0.04223433242506812
+  },
+  {
+    "disaster_type": "wildfire",
+    "coverage_lag_days": 8,
+    "cohort_count": 35,
+    "mean_state_cohort_share": 0.04358767894528108,
+    "median_state_cohort_share": 0.04009433962264151
+  },
+  {
+    "disaster_type": "wildfire",
+    "coverage_lag_days": 9,
+    "cohort_count": 35,
+    "mean_state_cohort_share": 0.049420044221112056,
+    "median_state_cohort_share": 0.03734439834024896
+  },
+  {
+    "disaster_type": "wildfire",
+    "coverage_lag_days": 10,
+    "cohort_count": 35,
+    "mean_state_cohort_share": 0.042038601545768446,
+    "median_state_cohort_share": 0.03494155682666004
+  },
+  {
+    "disaster_type": "wildfire",
+    "coverage_lag_days": 11,
+    "cohort_count": 35,
+    "mean_state_cohort_share": 0.04391091036442103,
+    "median_state_cohort_share": 0.0379746835443038
+  },
+  {
+    "disaster_type": "wildfire",
+    "coverage_lag_days": 12,
+    "cohort_count": 35,
+    "mean_state_cohort_share": 0.03886169074973432,
+    "median_state_cohort_share": 0.030364372469635626
+  },
+  {
+    "disaster_type": "wildfire",
+    "coverage_lag_days": 13,
+    "cohort_count": 35,
+    "mean_state_cohort_share": 0.039658053754961405,
+    "median_state_cohort_share": 0.036605657237936774
+  },
+  {
+    "disaster_type": "wildfire",
+    "coverage_lag_days": 14,
+    "cohort_count": 35,
+    "mean_state_cohort_share": 0.046840351116001856,
+    "median_state_cohort_share": 0.02663115845539281
+  },
+  {
+    "disaster_type": "wind",
+    "coverage_lag_days": 0,
+    "cohort_count": 15,
+    "mean_state_cohort_share": 0.006802703204479307,
+    "median_state_cohort_share": 0.004188481675392671
+  },
+  {
+    "disaster_type": "wind",
+    "coverage_lag_days": 1,
+    "cohort_count": 15,
+    "mean_state_cohort_share": 0.010634733684562596,
+    "median_state_cohort_share": 0.0037926675094816687
+  },
+  {
+    "disaster_type": "wind",
+    "coverage_lag_days": 2,
+    "cohort_count": 15,
+    "mean_state_cohort_share": 0.015230798593478702,
+    "median_state_cohort_share": 0.003067484662576687
+  },
+  {
+    "disaster_type": "wind",
+    "coverage_lag_days": 3,
+    "cohort_count": 15,
+    "mean_state_cohort_share": 0.012683979591481301,
+    "median_state_cohort_share": 0.004618937644341801
+  },
+  {
+    "disaster_type": "wind",
+    "coverage_lag_days": 4,
+    "cohort_count": 15,
+    "mean_state_cohort_share": 0.005379233513570296,
+    "median_state_cohort_share": 0.0037174721189591076
+  },
+  {
+    "disaster_type": "wind",
+    "coverage_lag_days": 5,
+    "cohort_count": 15,
+    "mean_state_cohort_share": 0.004329954321595649,
+    "median_state_cohort_share": 0.0038071065989847717
+  },
+  {
+    "disaster_type": "wind",
+    "coverage_lag_days": 6,
+    "cohort_count": 15,
+    "mean_state_cohort_share": 0.006723145617745206,
+    "median_state_cohort_share": 0.003367003367003367
+  },
+  {
+    "disaster_type": "wind",
+    "coverage_lag_days": 7,
+    "cohort_count": 15,
+    "mean_state_cohort_share": 0.01558242950676261,
+    "median_state_cohort_share": 0.0041233712683490025
+  },
+  {
+    "disaster_type": "wind",
+    "coverage_lag_days": 8,
+    "cohort_count": 15,
+    "mean_state_cohort_share": 0.006031167885433119,
+    "median_state_cohort_share": 0.002229654403567447
+  },
+  {
+    "disaster_type": "wind",
+    "coverage_lag_days": 9,
+    "cohort_count": 15,
+    "mean_state_cohort_share": 0.0036080520358813288,
+    "median_state_cohort_share": 0.002936857562408223
+  },
+  {
+    "disaster_type": "wind",
+    "coverage_lag_days": 10,
+    "cohort_count": 15,
+    "mean_state_cohort_share": 0.003831020623312688,
+    "median_state_cohort_share": 0.0026483050847457626
+  },
+  {
+    "disaster_type": "wind",
+    "coverage_lag_days": 11,
+    "cohort_count": 15,
+    "mean_state_cohort_share": 0.0053495734079005534,
+    "median_state_cohort_share": 0.0014115432873274781
+  },
+  {
+    "disaster_type": "wind",
+    "coverage_lag_days": 12,
+    "cohort_count": 15,
+    "mean_state_cohort_share": 0.010260727362458925,
+    "median_state_cohort_share": 0.0025035205758097323
+  },
+  {
+    "disaster_type": "wind",
+    "coverage_lag_days": 13,
+    "cohort_count": 15,
+    "mean_state_cohort_share": 0.01359308876635709,
+    "median_state_cohort_share": 0.0035415325177076628
+  },
+  {
+    "disaster_type": "wind",
+    "coverage_lag_days": 14,
+    "cohort_count": 15,
+    "mean_state_cohort_share": 0.01448804372083606,
+    "median_state_cohort_share": 0.0024096385542168677
+  }
+]
