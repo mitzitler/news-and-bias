@@ -28,13 +28,15 @@ def test_high_confidence_needs_a_confident_tag_for_that_hazard():
     # FLOODED (0.55) is too noisy on its own
     assert high_confidence_hazards(tags("FLOODED")) == []
     assert high_confidence_hazards(tags("FLOODED", "FLOODS")) == ["flood"]
-    # ICE is mostly immigration news; SEVERE_WEATHER is reliable but unmapped
+    # ICE is mostly immigration news; EXTREME_WEATHER is reliable but unmapped
     assert high_confidence_hazards(tags("ICE")) == []
-    assert high_confidence_hazards(tags("SEVERE_WEATHER")) == ["unmapped_gdelt"]
+    assert high_confidence_hazards(tags("EXTREME_WEATHER")) == ["unmapped_gdelt"]
     # unscored tags never count as confident
     assert high_confidence_hazards(tags("NOT_IN_THE_AUDIT")) == []
     # a confident unmapped tag doesn't make a flood article confident about something else
-    assert high_confidence_hazards(tags("FLOODED", "SEVERE_WEATHER")) == []
+    assert high_confidence_hazards(tags("FLOODED", "EXTREME_WEATHER")) == []
+    # scores are per tag, so tags remapped in hazards.py count for their new hazard
+    assert high_confidence_hazards(tags("SEVERE_WEATHER")) == ["severe_storm"]
 
 
 def test_high_confidence_count_is_a_subset_of_observed(monkeypatch):
@@ -55,7 +57,8 @@ def test_high_confidence_count_is_a_subset_of_observed(monkeypatch):
                 ("TX", day, "https://a.test/2", "a.test", tags("FLOODED", "FLOODS")),
                 ("TX", day, "https://b.test/3", "b.test", tags("FLOODED")),
                 ("TX", day, "https://b.test/4", "b.test", tags("ICE")),
-                ("TX", day, "https://b.test/5", "b.test", tags("SEVERE_WEATHER")),
+                ("TX", day, "https://b.test/5", "b.test", tags("EXTREME_WEATHER")),
+                ("TX", day, "https://b.test/6", "b.test", tags("CHILL")),
             ],
             "state string, coverage_date date, article_url string, source_domain string, "
             "disaster_themes array<string>",
@@ -63,6 +66,7 @@ def test_high_confidence_count_is_a_subset_of_observed(monkeypatch):
         news = {row.hazard: row for row in aggregate_disaster_news(articles).collect()}
         assert news["flood"].observed_article_count == 3
         assert news["flood"].high_confidence_article_count == 2
+        # ICE is ignored entirely; CHILL is unmapped but scores 0.3
         assert news["unmapped_gdelt"].observed_article_count == 2
         assert news["unmapped_gdelt"].high_confidence_article_count == 1
 
