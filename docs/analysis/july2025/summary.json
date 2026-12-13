@@ -1,0 +1,25 @@
+{
+  "start": "2025-07-01",
+  "end": "2025-07-31",
+  "followup_end": "2025-08-14",
+  "selected_days": 31,
+  "complete_selected_days": 29,
+  "daily_rows": 96531,
+  "followup_rows": 75165,
+  "state_daily_rows": 19578,
+  "all_state_onset_cohorts": 1553,
+  "complete_state_onset_cohorts": 1443,
+  "distinct_disaster_urls_selected": 184861,
+  "run_name": "run-62d6ec2b3d5a4798ba7b5416890669d6",
+  "period_definition": "All-tag state/hazard article-day counts on globally complete dates; independent full state-day baseline; NOAA impact restricted to those same dates",
+  "quality_scope": "Entire loaded NOAA year, not only selected dates",
+  "quality_counts": [
+    {
+      "quality_category": "out_of_scope",
+      "count": 2988
+    }
+  ],
+  "spark_version": "4.3.0",
+  "confidence_available": false,
+  "validation": "Both _SUCCESS markers present; unique keys; selected range; missing-count semantics"
+}

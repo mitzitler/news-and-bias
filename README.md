@@ -41,6 +41,16 @@ make test
 
 Run `make help` to see every command.
 
+## July scale study and presentation charts
+
+Bundle 6's [executed findings notebook](notebooks/scale_findings.ipynb) covers July 2025
+onsets with GDELT follow-up requested through August 14. It includes archive-completeness
+checks, state coverage shares, follow-up curves, and measured local input-size runs.
+The small aggregate snapshots and chart exports are included, so the notebook can be read
+or rerun without the raw archives. See [the reproduction guide](docs/scale_findings.md)
+for the Spark commands, analysis rules, and limitations. These are descriptive all-tag
+findings; the study does not claim proven bias, a full-year run, or cluster speedup.
+
 ## Historical disaster coverage sample
 
 With Python and Spark set up, run these commands from the repository root. This selects July 5
@@ -216,6 +226,39 @@ POSTGRES_TEST_DSN=postgresql://gdelt:gdelt@localhost:5432/gdelt uv run pytest te
 
 Each database test creates its own schema and rolls back its changes. CI runs these tests
 against Postgres 16; without `POSTGRES_TEST_DSN`, only the database tests are skipped.
+
+### Population and per-capita coverage
+
+Coverage can be compared per capita with US Census population estimates
+([Population Estimates Program](https://www.census.gov/programs-surveys/popest.html),
+county totals file `co-est2025-alldata.csv`, July 1 estimates for 2020–2025):
+
+```bash
+make population                 # download into DATA_ROOT/raw/census, then load Postgres
+```
+
+This fills `population_estimates` (one row per state or county FIPS and year). The views
+`historical_daily_per_capita` and `historical_followup_per_capita` add `population`,
+`population_year`, `articles_per_100k` (from the complete-day `article_count`) and
+`observed_articles_per_100k` to every row, matching state rows to the state estimate and
+county rows to the county estimate. On Parquet outputs, `add_population()` in
+`src/news_and_bias/population.py` adds the same columns in Spark. Connecticut county rows
+get no population, because the Census now publishes its planning regions instead of counties.
+
+## Speed layer (Kafka + Spark streaming)
+
+Run the Spark Structured Streaming handler after Kafka and Postgres are up:
+
+```bash
+make up
+make postgres-init
+make stream ARGS="--starting-offsets earliest"
+```
+
+On a cluster, omit `--master` / `SPARK_MASTER` and submit via `spark-submit` (for example `spark-submit --master yarn ...`) so `build_spark_session` uses the cluster master instead of overriding driver host or Python worker settings.
+
+- **Checkpoint resets**: `SPARK_CHECKPOINT_DIR` (default `DATA_ROOT/checkpoints/gdelt_stream`) stores window state and `spark.sql.shuffle.partitions` (default `8`). Deleting or resetting the checkpoint mid-window restarts streaming counters at zero and `upsert_live_coverage` will overwrite Postgres with smaller partial counts unless replayed from earlier offsets.
+- **Source counts vs. batch**: live windows compute `approx_count_distinct` over normalized `source_name` (falling back to URL hostname) because Structured Streaming restricts exact `count_distinct` in stateful streaming aggregations, whereas the batch pipeline computes exact `count_distinct` over URL hostname; live and historical `observed_source_count` values will therefore differ slightly.
 
 ## Where to start
 
