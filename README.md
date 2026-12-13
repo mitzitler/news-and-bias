@@ -196,6 +196,21 @@ POSTGRES_TEST_DSN=postgresql://gdelt:gdelt@localhost:5432/gdelt uv run pytest te
 Each database test creates its own schema and rolls back its changes. CI runs these tests
 against Postgres 16; without `POSTGRES_TEST_DSN`, only the database tests are skipped.
 
+## Speed layer (Kafka + Spark streaming)
+
+Run the Spark Structured Streaming handler after Kafka and Postgres are up:
+
+```bash
+make up
+make postgres-init
+make stream ARGS="--starting-offsets earliest"
+```
+
+On a cluster, omit `--master` / `SPARK_MASTER` and submit via `spark-submit` (for example `spark-submit --master yarn ...`) so `build_spark_session` uses the cluster master instead of overriding driver host or Python worker settings.
+
+- **Checkpoint resets**: `SPARK_CHECKPOINT_DIR` (default `DATA_ROOT/checkpoints/gdelt_stream`) stores window state and `spark.sql.shuffle.partitions` (default `8`). Deleting or resetting the checkpoint mid-window restarts streaming counters at zero and `upsert_live_coverage` will overwrite Postgres with smaller partial counts unless replayed from earlier offsets.
+- **Source counts vs. batch**: live windows compute `approx_count_distinct` over normalized `source_name` (falling back to URL hostname) because Structured Streaming restricts exact `count_distinct` in stateful streaming aggregations, whereas the batch pipeline computes exact `count_distinct` over URL hostname; live and historical `observed_source_count` values will therefore differ slightly.
+
 ## Where to start
 
 1. Read `notebooks/gdelt_noaa_exploration.ipynb` for what the data looks like.
