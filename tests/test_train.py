@@ -15,9 +15,11 @@ from news_and_bias.batch.train import (
     load_latest_model,
     read_daily,
     score_coverage,
+    split_by_date,
     train_model,
     training_rows,
 )
+from news_and_bias.population import parse_population, population_frame
 from news_and_bias.serving.postgres import SCORE_COLUMNS
 
 DAILY_SCHEMA = (
@@ -54,8 +56,13 @@ def poisson(rng: random.Random, mean: float) -> int:
         k += 1
 
 
-def synthetic_daily(n_days: int = 40, seed: int = 7) -> list[tuple]:
-    """Coverage grows with baseline volume and damage; floods draw more than heat."""
+def synthetic_daily(
+    n_days: int = 40, seed: int = 7, state_factor: dict[str, float] | None = None
+) -> list[tuple]:
+    """Coverage grows with baseline volume and damage; floods draw more than heat.
+
+    ``state_factor`` scales one state's coverage, to plant a known under-covered state.
+    """
     rng = random.Random(seed)
     rows = []
     start = date(2025, 7, 1)
@@ -68,7 +75,8 @@ def synthetic_daily(n_days: int = 40, seed: int = 7) -> list[tuple]:
                 damage = float(rng.choice([1e4, 1e5, 1e6, 1e7])) if hit else None
                 deaths = rng.randint(0, 3) if hit else None
                 boost = 1 + 0.25 * math.log1p(damage or 0) / math.log(10)
-                count = poisson(rng, baseline * rate * boost)
+                factor = (state_factor or {}).get(state, 1.0)
+                count = poisson(rng, baseline * rate * boost * factor)
                 rows.append(
                     (
                         state,
@@ -117,8 +125,15 @@ def test_train_save_load_and_score(spark, tmp_path):
     assert saved["holdout_metrics"]["rows"] > 0
     # The model should beat a flat share-of-baseline guess, since hazard and damage matter.
     holdout = saved["holdout_metrics"]
-    train, _ = training_rows(daily).randomSplit([0.8, 0.2], seed=42)
+    # The holdout is the last 7 dates (Aug 3-9), never days that are also in training.
+    assert saved["holdout_method"] == "last_dates"
+    assert saved["holdout_start_date"] == "2025-08-03"
+    assert holdout["rows"] == 7 * 4 * 2
+    train, _, _ = split_by_date(training_rows(daily), 7)
     assert saved["holdout_naive_rate"] == pytest.approx(baseline_rate(train))
+    # State is left out by default so the residuals can still show state gaps.
+    assert saved["categorical_features"] == ["disaster_type"]
+    assert "log_population" not in saved["numeric_features"]
     assert saved["in_sample_naive_rate"] == pytest.approx(baseline_rate(training_rows(daily)))
     assert holdout["mean_poisson_deviance"] < holdout["naive_mean_poisson_deviance"]
     assert saved["numeric_coefficients"]["log_baseline"] > 0
@@ -244,7 +259,7 @@ def test_historical_scores_round_trip_through_postgres(spark, tmp_path):
     if not os.getenv("POSTGRES_TEST_DSN"):
         pytest.skip("Set POSTGRES_TEST_DSN")
     daily = spark.createDataFrame(synthetic_daily(n_days=10), DAILY_SCHEMA)
-    _, model, metadata = train_model(daily, str(tmp_path / "models"), test_fraction=0)
+    _, model, metadata = train_model(daily, str(tmp_path / "models"), holdout_days=0)
     scores = score_coverage(
         model, daily, source="historical", model_version=metadata["version"]
     ).collect()
@@ -330,3 +345,84 @@ def test_new_snapshot_removes_old_keys_and_empty_dates(spark, tmp_path):
     no_bounds = write("copied-run", "run-unknown", [])
     with pytest.raises(ValueError, match="parent directory"):
         read_daily(spark, [no_bounds])
+
+
+def test_date_split_never_shares_a_day(spark):
+    rows = training_rows(spark.createDataFrame(synthetic_daily(n_days=10), DAILY_SCHEMA))
+    train, test, start = split_by_date(rows, 3)
+    train_dates = {row.coverage_date for row in train.select("coverage_date").collect()}
+    test_dates = {row.coverage_date for row in test.select("coverage_date").collect()}
+    assert start == date(2025, 7, 8)
+    assert test_dates == {date(2025, 7, 8), date(2025, 7, 9), date(2025, 7, 10)}
+    assert max(train_dates) < min(test_dates)
+    # Too few dates (or 0) means no holdout rather than an empty training set.
+    assert split_by_date(rows, 10)[2] is None
+    assert split_by_date(rows, 0)[2] is None
+
+
+def _state_ratio(spark, tmp_path, name, categorical):
+    """observed / expected for FL, which the synthetic data covers at half the normal rate."""
+    daily = spark.createDataFrame(
+        synthetic_daily(n_days=40, state_factor={"FL": 0.5}), DAILY_SCHEMA
+    )
+    _, model, _ = train_model(
+        daily, str(tmp_path / name), categorical=categorical, holdout_days=0, reg_param=0.0
+    )
+    scored = score_coverage(model, daily, source="historical", model_version="v")
+    totals = (
+        scored.where("state = 'FL' AND observed_article_count IS NOT NULL")
+        .agg({"observed_article_count": "sum", "predicted_article_count": "sum"})
+        .first()
+    )
+    return totals["sum(observed_article_count)"] / totals["sum(predicted_article_count)"]
+
+
+def test_state_dummies_would_hide_an_under_covered_state(spark, tmp_path):
+    # Mitzi's PR 15 review: with a log link, a state intercept absorbs the state's gap.
+    with_state = _state_ratio(spark, tmp_path, "with_state", ("state", "disaster_type"))
+    default = _state_ratio(spark, tmp_path, "default", ("disaster_type",))
+    assert with_state == pytest.approx(1.0, abs=0.02)
+    assert default < 0.75
+
+
+def test_population_feature_is_trained_and_required_to_score(spark, tmp_path):
+    from news_and_bias.population import add_population
+
+    census = population_frame(
+        spark,
+        parse_population(
+            "SUMLEV,STATE,COUNTY,CTYNAME,POPESTIMATE2025\n"
+            "040,48,000,Texas,31709821\n040,06,000,California,39431263\n"
+            "040,12,000,Florida,23372215\n040,36,000,New York,19867248\n"
+        ),
+    )
+    daily = add_population(spark.createDataFrame(synthetic_daily(), DAILY_SCHEMA), census)
+    _, model, metadata = train_model(daily, str(tmp_path / "models"), holdout_days=0)
+    assert metadata["numeric_features"][-1] == "log_population"
+    assert "log_population" in metadata["numeric_coefficients"]
+
+    day = date(2025, 9, 1)
+    live = spark.createDataFrame(
+        [("TX", day, "flood", 40, 5_000), ("WY", day, "flood", 1, 2_000)],
+        "state string, coverage_date date, disaster_type string, "
+        "observed_article_count long, baseline_article_count long",
+    )
+    with pytest.raises(ValueError, match="population"):
+        score_coverage(model, live, source="live", model_version="v")
+    scored = score_coverage(model, live, source="live", model_version="v", population=census)
+    # WY has no estimate in this table, so it is not scored instead of being scored as 0 people.
+    assert [row.state for row in scored.collect()] == ["TX"]
+
+
+def test_high_confidence_target_skips_incomplete_days(spark):
+    rows = spark.createDataFrame(
+        [
+            ("TX", None, date(2025, 7, 5), "flood", 10, 4, 1_000, True),
+            ("TX", None, date(2025, 7, 6), "flood", None, 2, 1_000, False),
+        ],
+        "state string, county_fips string, coverage_date date, disaster_type string, "
+        "article_count long, high_confidence_article_count long, "
+        "baseline_article_count long, gkg_day_complete boolean",
+    )
+    kept = training_rows(rows, "high_confidence_article_count").collect()
+    assert [row.coverage_date for row in kept] == [date(2025, 7, 5)]

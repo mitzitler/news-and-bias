@@ -1,10 +1,15 @@
 """Train the expected-coverage model and score state-days against it.
 
 The model predicts how many disaster articles a state-day should get from its NOAA impact
-(damage, deaths, injuries, event count), its hazard type, the state, and the day's baseline
-news volume. A Poisson GLM with a log link keeps predictions non-negative and makes every
-coefficient a multiplicative effect on expected coverage, which is easy to explain in the
-findings. Coverage below the prediction is the "lack of coverage" signal.
+(damage, deaths, injuries, event count), its hazard type, the state's population and the
+day's baseline news volume. A Poisson GLM with a log link keeps predictions non-negative and
+makes every coefficient a multiplicative effect on expected coverage, which is easy to
+explain in the findings. Coverage below the prediction is the "lack of coverage" signal.
+
+State is not a feature by default. With a log link, a per-state intercept pulls each state's
+total prediction to its observed total, so the residuals could no longer show which states are
+under-covered. Census population (Bundle 9) is the size control instead. ``--categorical``
+can add ``state`` back, or drop ``disaster_type`` to compare hazards.
 
 Run ``make train`` to train on every complete batch run under
 ``DATA_ROOT/curated/disaster_coverage/``, or pass ``--input`` one or more run directories.
@@ -20,6 +25,7 @@ import sys
 from argparse import ArgumentParser
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
+from pathlib import Path
 from typing import Any
 
 from pyspark.ml import Pipeline, PipelineModel
@@ -31,7 +37,9 @@ from pyspark.sql import functions as F
 from news_and_bias.config import data_root
 
 TARGETS = ("article_count", "high_confidence_article_count")
-CATEGORICAL_FEATURES = ("state", "disaster_type")
+CATEGORICAL_CHOICES = ("state", "disaster_type")
+DEFAULT_CATEGORICAL = ("disaster_type",)
+POPULATION_FEATURE = "log_population"
 NUMERIC_FEATURES = (
     "log_baseline",
     "log_damage_usd",
@@ -42,7 +50,7 @@ NUMERIC_FEATURES = (
 )
 KEY_COLUMNS = ("state", "county_fips", "coverage_date", "disaster_type")
 # Live rows have no NOAA record yet; scoring treats missing impact columns as "no confirmed
-# impact", so a live score is the coverage expected from baseline volume, state and hazard.
+# impact", so a live score is the coverage expected from baseline volume, size and hazard.
 IMPACT_DEFAULTS: dict[str, Any] = {
     "property_damage_usd": 0.0,
     "crop_damage_usd": 0.0,
@@ -124,34 +132,70 @@ def add_features(rows: DataFrame) -> DataFrame:
             "noaa_window",
             F.coalesce(F.col("within_noaa_window"), F.lit(False)).cast("double"),
         )
+        .transform(
+            lambda frame: (
+                frame.withColumn(
+                    POPULATION_FEATURE, F.log(F.col("population").cast("double") / 1e6)
+                )
+                if "population" in frame.columns
+                else frame
+            )
+        )
     )
 
 
+def numeric_features(population: bool) -> tuple[str, ...]:
+    return (*NUMERIC_FEATURES, POPULATION_FEATURE) if population else NUMERIC_FEATURES
+
+
 def training_rows(daily: DataFrame, target: str = "article_count") -> DataFrame:
-    """State rows with a complete-day target and a positive baseline."""
+    """State rows with a complete-day target, a positive baseline and, if joined, population.
+
+    ``high_confidence_article_count`` is filled on incomplete archive days too, so rows are
+    also limited to ``gkg_day_complete`` days when the column is present.
+    """
     if target not in TARGETS:
         raise ValueError(f"target must be one of {', '.join(TARGETS)}")
     if target not in daily.columns:
         raise ValueError(f"Daily coverage has no {target} column")
-    rows = daily.where(
+    condition = (
         F.col("county_fips").isNull()
         & F.col(target).isNotNull()
         & (F.col("baseline_article_count") > 0)
     )
-    return add_features(rows).withColumn("label", F.col(target).cast("double"))
+    if "gkg_day_complete" in daily.columns:
+        condition &= F.coalesce(F.col("gkg_day_complete"), F.lit(False))
+    if "population" in daily.columns:
+        condition &= F.col("population") > 0
+    return add_features(daily.where(condition)).withColumn("label", F.col(target).cast("double"))
 
 
-def build_pipeline(reg_param: float = 0.01, max_iter: int = 50) -> Pipeline:
-    indexed = [f"{column}_index" for column in CATEGORICAL_FEATURES]
-    encoded = [f"{column}_onehot" for column in CATEGORICAL_FEATURES]
+def build_pipeline(
+    reg_param: float = 0.01,
+    max_iter: int = 50,
+    *,
+    categorical: Sequence[str] = DEFAULT_CATEGORICAL,
+    numeric: Sequence[str] = NUMERIC_FEATURES,
+) -> Pipeline:
+    unknown = set(categorical) - set(CATEGORICAL_CHOICES)
+    if unknown:
+        raise ValueError(f"Unknown categorical features: {', '.join(sorted(unknown))}")
+    categorical = [column for column in CATEGORICAL_CHOICES if column in categorical]
+    indexed = [f"{column}_index" for column in categorical]
+    encoded = [f"{column}_onehot" for column in categorical]
+    encoding = (
+        [
+            # "keep" gives a state or hazard unseen in training its own all-zero bucket.
+            StringIndexer(inputCols=categorical, outputCols=indexed, handleInvalid="keep"),
+            OneHotEncoder(inputCols=indexed, outputCols=encoded, handleInvalid="keep"),
+        ]
+        if categorical
+        else []
+    )
     return Pipeline(
         stages=[
-            # "keep" gives a state or hazard unseen in training its own all-zero bucket.
-            StringIndexer(
-                inputCols=list(CATEGORICAL_FEATURES), outputCols=indexed, handleInvalid="keep"
-            ),
-            OneHotEncoder(inputCols=indexed, outputCols=encoded, handleInvalid="keep"),
-            VectorAssembler(inputCols=[*NUMERIC_FEATURES, *encoded], outputCol="features"),
+            *encoding,
+            VectorAssembler(inputCols=[*numeric, *encoded], outputCol="features"),
             GeneralizedLinearRegression(
                 family="poisson",
                 link="log",
@@ -194,21 +238,48 @@ def new_version(now: datetime | None = None) -> str:
     return (now or datetime.now(UTC)).strftime("%Y%m%dT%H%M%SZ")
 
 
+def split_by_date(rows: DataFrame, holdout_days: int) -> tuple[DataFrame, DataFrame, Any]:
+    """Hold out the last ``holdout_days`` coverage dates, so no day is in both sets.
+
+    A random row split puts other days of the same disaster in training, which makes the
+    holdout look better than a forecast of new days would be.
+    """
+    dates = [
+        row[0]
+        for row in rows.select("coverage_date")
+        .distinct()
+        .orderBy(F.desc("coverage_date"))
+        .collect()
+    ]
+    if holdout_days < 1 or len(dates) <= holdout_days:
+        return rows, rows.limit(0), None
+    first_holdout = dates[holdout_days - 1]
+    return (
+        rows.where(F.col("coverage_date") < first_holdout),
+        rows.where(F.col("coverage_date") >= first_holdout),
+        first_holdout,
+    )
+
+
 def train_model(
     daily: DataFrame,
     output_root: str,
     *,
     target: str = "article_count",
     reg_param: float = 0.01,
-    test_fraction: float = 0.2,
-    seed: int = 42,
+    holdout_days: int = 7,
+    categorical: Sequence[str] = DEFAULT_CATEGORICAL,
     min_rows: int = 30,
     version: str | None = None,
     sources: Sequence[str] = (),
 ) -> tuple[str, PipelineModel, dict[str, Any]]:
-    """Fit on a random split, refit on every row, and save the model with its metadata."""
-    if not 0 <= test_fraction < 1:
-        raise ValueError("test_fraction must be in [0, 1)")
+    """Fit on all but the last dates, refit on every row, and save the model with metadata.
+
+    Join Census population onto ``daily`` first (``add_population``) to use it as a feature.
+    """
+    if holdout_days < 0:
+        raise ValueError("holdout_days must not be negative")
+    numeric = numeric_features("population" in daily.columns)
     rows = training_rows(daily, target).cache()
     try:
         row_count = rows.count()
@@ -219,13 +290,12 @@ def train_model(
             )
         holdout: dict[str, Any] | None = None
         holdout_naive_rate: float | None = None
-        if test_fraction > 0:
-            train, test = rows.randomSplit([1 - test_fraction, test_fraction], seed=seed)
-            if test.limit(1).count() and train.limit(1).count():
-                fitted = build_pipeline(reg_param).fit(train)
-                holdout_naive_rate = baseline_rate(train)
-                holdout = evaluate(fitted.transform(test), naive_rate=holdout_naive_rate)
-        model = build_pipeline(reg_param).fit(rows)
+        train, test, holdout_start = split_by_date(rows, holdout_days)
+        if holdout_start is not None and train.limit(1).count():
+            fitted = build_pipeline(reg_param, categorical=categorical, numeric=numeric).fit(train)
+            holdout_naive_rate = baseline_rate(train)
+            holdout = evaluate(fitted.transform(test), naive_rate=holdout_naive_rate)
+        model = build_pipeline(reg_param, categorical=categorical, numeric=numeric).fit(rows)
         full_naive_rate = baseline_rate(rows)
         in_sample = evaluate(model.transform(rows), naive_rate=full_naive_rate)
         coverage = rows.agg(F.min("coverage_date"), F.max("coverage_date")).first()
@@ -244,20 +314,21 @@ def train_model(
         "family": "poisson",
         "link": "log",
         "reg_param": reg_param,
-        "numeric_features": list(NUMERIC_FEATURES),
-        "categorical_features": list(CATEGORICAL_FEATURES),
+        "numeric_features": list(numeric),
+        "categorical_features": [c for c in CATEGORICAL_CHOICES if c in categorical],
         # The assembler puts numeric features first, so their coefficients lead the vector.
         "numeric_coefficients": {
             name: float(value)
-            for name, value in zip(
-                NUMERIC_FEATURES, glm.coefficients.toArray()[: len(NUMERIC_FEATURES)], strict=True
-            )
+            for name, value in zip(numeric, glm.coefficients.toArray()[: len(numeric)], strict=True)
         },
         "intercept": glm.intercept,
         "training_rows": row_count,
         "coverage_date_min": str(coverage[0]),
         "coverage_date_max": str(coverage[1]),
         "disaster_types": disaster_types,
+        "holdout_method": "last_dates",
+        "holdout_days": holdout_days,
+        "holdout_start_date": str(holdout_start) if holdout_start is not None else None,
         "holdout_metrics": holdout,
         "holdout_naive_rate": holdout_naive_rate,
         "in_sample_metrics": in_sample,
@@ -305,8 +376,13 @@ def score_coverage(
     source: str,
     model_version: str,
     target: str = "article_count",
+    population: DataFrame | None = None,
 ) -> DataFrame:
     """Return rows shaped for ``coverage_scores``; rows without a baseline are not scored.
+
+    A model trained with population needs it at scoring time too: pass the Census table as
+    ``population`` (or rows already joined with ``add_population``). Rows without an estimate
+    are not scored.
 
     The prediction is a full-day count of ``target``. Historical rows report that same
     complete-day column as ``observed_article_count`` (null for incomplete days, so a partial
@@ -327,7 +403,16 @@ def score_coverage(
         if column not in rows.columns:
             rows = rows.withColumn(column, F.lit(None).cast(kind))
     observed = F.col(observed_column)
-    eligible = add_features(rows.where(F.col("baseline_article_count").isNotNull()))
+    eligible = rows.where(F.col("baseline_article_count").isNotNull())
+    if POPULATION_FEATURE in _assembler_inputs(model):
+        if "population" not in eligible.columns:
+            if population is None:
+                raise ValueError("This model uses population; pass population= to score rows")
+            from news_and_bias.population import add_population
+
+            eligible = add_population(eligible, population)
+        eligible = eligible.where(F.col("population") > 0)
+    eligible = add_features(eligible)
     return model.transform(eligible).select(
         "state",
         "county_fips",
@@ -339,6 +424,12 @@ def score_coverage(
         F.round(F.col("prediction"), 4).alias("predicted_article_count"),
         observed.cast("long").alias("observed_article_count"),
         F.col("baseline_article_count").cast("long").alias("baseline_article_count"),
+    )
+
+
+def _assembler_inputs(model: PipelineModel) -> list[str]:
+    return next(
+        stage.getInputCols() for stage in model.stages if isinstance(stage, VectorAssembler)
     )
 
 
@@ -391,7 +482,7 @@ def read_daily(spark: SparkSession, runs: Sequence[str]) -> DataFrame:
 
 def _format_metrics(name: str, metrics: dict[str, Any] | None) -> str:
     if not metrics:
-        return f"{name}: not enough rows for a holdout split"
+        return "Holdout: not enough dates for a holdout split"
 
     def fmt(value):
         return "n/a" if value is None or math.isnan(value) else f"{value:.3f}"
@@ -414,8 +505,28 @@ def main() -> None:
     )
     parser.add_argument("--target", choices=TARGETS, default="article_count")
     parser.add_argument("--reg-param", type=float, default=0.01, help="L2 penalty for the GLM")
-    parser.add_argument("--test-fraction", type=float, default=0.2)
-    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--holdout-days",
+        type=int,
+        default=7,
+        help="Hold out the last N coverage dates for the honest test (0 disables)",
+    )
+    parser.add_argument(
+        "--categorical",
+        nargs="*",
+        choices=CATEGORICAL_CHOICES,
+        default=list(DEFAULT_CATEGORICAL),
+        help="One-hot features. Default: disaster_type only; state would absorb state gaps",
+    )
+    population = parser.add_mutually_exclusive_group()
+    population.add_argument(
+        "--population",
+        type=Path,
+        help="Census county totals CSV. Default: the make population file, if present",
+    )
+    population.add_argument(
+        "--no-population", action="store_true", help="Train without the population feature"
+    )
     parser.add_argument("--min-rows", type=int, default=30)
     parser.add_argument(
         "--score-postgres",
@@ -424,9 +535,19 @@ def main() -> None:
     )
     parser.add_argument("--batch-size", type=int, default=1000)
     args = parser.parse_args()
-    if not 0 <= args.test_fraction < 1:
-        parser.error("--test-fraction must be in [0, 1)")
+    if args.holdout_days < 0:
+        parser.error("--holdout-days must not be negative")
     root = data_root()
+    census = None
+    if not args.no_population:
+        from news_and_bias.population import population_path
+
+        census = args.population or population_path(root if "://" not in root else None)
+        if not census.is_file():
+            if args.population:
+                parser.error(f"{census} does not exist")
+            print(f"No Census file at {census}; training without population (make population)")
+            census = None
 
     os.environ.setdefault("PYSPARK_PYTHON", sys.executable)
     os.environ.setdefault("PYSPARK_DRIVER_PYTHON", sys.executable)
@@ -441,20 +562,31 @@ def main() -> None:
             raise SystemExit(
                 f"No complete batch runs under {root}/curated/disaster_coverage; pass --input"
             )
-        daily = read_daily(spark, runs).cache()
+        daily = read_daily(spark, runs)
+        if census is not None:
+            from news_and_bias.population import add_population, population_frame, read_population
+
+            daily = add_population(daily, population_frame(spark, read_population(census)))
+        daily = daily.cache()
         output, model, metadata = train_model(
             daily,
             models_root(root),
             target=args.target,
             reg_param=args.reg_param,
-            test_fraction=args.test_fraction,
-            seed=args.seed,
+            holdout_days=args.holdout_days,
+            categorical=args.categorical,
             min_rows=args.min_rows,
-            sources=runs,
+            sources=[*runs, *([str(census)] if census else [])],
         )
         print(f"Model {metadata['version']} saved to {output}")
         print(f"Trained on {metadata['training_rows']} state-days from {len(runs)} run(s)")
-        print(_format_metrics("Holdout", metadata["holdout_metrics"]))
+        features = metadata["numeric_features"] + metadata["categorical_features"]
+        print(f"Features: {', '.join(features)}")
+        print(
+            _format_metrics(
+                f"Holdout from {metadata['holdout_start_date']}", metadata["holdout_metrics"]
+            )
+        )
         print(_format_metrics("In sample", metadata["in_sample_metrics"]))
         if args.score_postgres:
             from news_and_bias.serving.postgres import connect_postgres, upsert_coverage_scores

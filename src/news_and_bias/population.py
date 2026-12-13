@@ -112,7 +112,8 @@ def add_population(coverage: DataFrame, population: DataFrame) -> DataFrame:
     year is the coverage date's year, clamped to the years the file covers, so dates past
     the newest estimate use the newest one. ``articles_per_100k`` follows ``article_count``:
     it is null on incomplete archive days, and ``observed_articles_per_100k`` uses the
-    partial-day ``observed_article_count`` instead.
+    partial-day ``observed_article_count`` instead. Each rate is added only when its count
+    column is present.
     """
     bounds = population.agg(F.min("year").alias("low"), F.max("year").alias("high")).first()
     if bounds is None or bounds["low"] is None:
@@ -136,21 +137,19 @@ def add_population(coverage: DataFrame, population: DataFrame) -> DataFrame:
         "left",
     )
     per_residents = F.col("population") > 0
-    return (
-        joined.withColumn("population_year", F.col("_population_year"))
-        .drop("_year_key", "_population_state", "_population_county", "_population_year")
-        .withColumn(
-            "articles_per_100k",
-            F.when(per_residents, F.col("article_count") * PER_RESIDENTS / F.col("population")),
-        )
-        .withColumn(
-            "observed_articles_per_100k",
-            F.when(
-                per_residents,
-                F.col("observed_article_count") * PER_RESIDENTS / F.col("population"),
-            ),
-        )
+    result = joined.withColumn("population_year", F.col("_population_year")).drop(
+        "_year_key", "_population_state", "_population_county", "_population_year"
     )
+    # Live or model rows may carry only one of the two counts; add the rate for each present.
+    for count, rate in (
+        ("article_count", "articles_per_100k"),
+        ("observed_article_count", "observed_articles_per_100k"),
+    ):
+        if count in coverage.columns:
+            result = result.withColumn(
+                rate, F.when(per_residents, F.col(count) * PER_RESIDENTS / F.col("population"))
+            )
+    return result
 
 
 def replace_population(connection, rows: list[dict]) -> int:

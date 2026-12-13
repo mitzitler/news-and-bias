@@ -155,32 +155,48 @@ cleaning, joining, and loading to apply these corrections to existing data.
 
 `make train` fits a Poisson regression (log link, Spark ML) that predicts each state-day's
 `article_count` from NOAA property and crop damage, deaths, injuries, event count, whether a NOAA
-event of that hazard is in its 14-day window, the hazard, the state, and the day's baseline
-article volume. Only complete GKG days with a positive baseline are used, and county rows are
-left out so overlapping state and county totals never train together. Coverage well below the
-prediction is the "lack of coverage" signal.
+event of that hazard is in its 14-day window, the hazard, the state's Census population and the
+day's baseline article volume. Only complete GKG days with a positive baseline are used, and
+county rows are left out so overlapping state and county totals never train together. Coverage
+well below the prediction is the "lack of coverage" signal.
+
+**State is not a feature by default.** With a log link, a per-state intercept pulls each state's
+total prediction to its observed total, so "which states are under-covered" could never show up
+in the residuals. `log_population` (from `make population`, Bundle 9) controls for state size
+instead. `--categorical state disaster_type` adds the state dummies back; `--categorical` with
+no names also drops the hazard, to compare hazards with each other.
 
 ```bash
+make population                                 # once, so the model can use state population
 make train                                      # newest complete run per batch date range
 make train ARGS="--input <run-dir> --input <run-dir>"
 make train ARGS="--score-postgres"              # also write historical scores to coverage_scores
-make train ARGS="--target high_confidence_article_count"   # once Bundle 8 fills that column
+make train ARGS="--target high_confidence_article_count"   # Bundle 8 high-confidence counts
+make train ARGS="--holdout-days 7 --no-population"
 ```
 
 Each model goes to `DATA_ROOT/models/<UTC timestamp>/` with `metadata.json` (features,
 coefficients, training range, and holdout RMSE and Poisson deviance next to a flat
-share-of-baseline guess). The holdout comparator's rate is fitted on the training split,
-and both the holdout and in-sample rates are saved in metadata. Overlapping inputs replace
-whole date ranges, so removed hazard rows and empty dates cannot revive older observations.
-Keep each run under its `YYYY-MM-DD_YYYY-MM-DD` parent when copying it for `--input`;
-the loader rejects missing bounds or rows outside them. Later inputs win overlaps.
-The metadata file is written last, so `load_latest_model()` skips
-interrupted runs. Model files are read and written through Hadoop's FileSystem, so
-`DATA_ROOT` can be local, `hdfs://` or `gs://`. The stream job can call
-`load_latest_model(spark)` and `score_coverage(model, rows, source="live", model_version=...)`
-to produce `coverage_scores` rows. Historical scores report the complete-day count as
-`observed_article_count`, which stays null for incomplete days. Live rows have no NOAA record yet, so they are scored as zero impact; partial-day live
-counts should be compared against the share of the day elapsed.
+share-of-baseline guess). The holdout is the last 7 coverage dates (`--holdout-days`), so no
+day, and no day of the same disaster, is in both the training and test sets. The comparator's
+rate is fitted on the training dates, and both the holdout and in-sample rates are saved in
+metadata. Overlapping inputs replace whole date ranges, so removed hazard rows and empty dates
+cannot revive older observations. Keep each run under its `YYYY-MM-DD_YYYY-MM-DD` parent when
+copying it for `--input`; the loader rejects missing bounds or rows outside them. Later inputs
+win overlaps. Retrain after the hazard mapping changes (as with `severe_storm` in #13): a model
+puts hazards it never saw into an "unseen" bucket.
+
+The metadata file is written last, so `load_latest_model()` skips interrupted runs. Model files
+are read and written through Hadoop's FileSystem, so `DATA_ROOT` can be local, `hdfs://` or
+`gs://`. The stream job can call `load_latest_model(spark)` and
+`score_coverage(model, rows, source="live", model_version=..., population=...)` to produce
+`coverage_scores` rows. Historical scores report the complete-day count as
+`observed_article_count`, which stays null for incomplete days.
+
+**Reading live scores.** Live rows have no NOAA record yet, so they are scored as having no
+confirmed impact. The prediction is a full-day count, while a live row is a running window, so
+early in the day observed coverage is naturally below it. The partial baseline lowers the
+prediction somewhat, but an early "under-covered" live flag should not be read as a finding.
 
 ### Verified sample (December 6)
 
