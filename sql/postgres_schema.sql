@@ -166,3 +166,55 @@ CREATE OR REPLACE VIEW historical_followup_state AS
     SELECT *, 'state'::text AS geography_level FROM historical_followup WHERE county_fips IS NULL;
 CREATE OR REPLACE VIEW historical_followup_county AS
     SELECT *, 'county'::text AS geography_level FROM historical_followup WHERE county_fips IS NOT NULL;
+
+-- Bundle 9: Census population estimates (state rows have county_fips NULL), for per-capita reads.
+CREATE TABLE IF NOT EXISTS population_estimates (
+    state TEXT NOT NULL CHECK (state ~ '^[A-Z]{2}$'),
+    county_fips TEXT CHECK (county_fips ~ '^[0-9]{5}$'),
+    county_name TEXT CHECK (county_name IS NULL OR county_fips IS NOT NULL),
+    year INTEGER NOT NULL CHECK (year BETWEEN 1990 AND 2100),
+    population BIGINT NOT NULL CHECK (population >= 0),
+    vintage INTEGER NOT NULL,
+    source TEXT NOT NULL,
+    loaded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT population_estimates_key UNIQUE NULLS NOT DISTINCT (state, county_fips, year)
+);
+
+-- Per-capita views: each coverage row gets the estimate for its own geography and year,
+-- clamped to the loaded years (dates past the newest estimate use the newest one).
+-- Dropped and recreated so they pick up any columns later added to the base tables.
+DROP VIEW IF EXISTS historical_daily_per_capita;
+CREATE VIEW historical_daily_per_capita AS
+    WITH bounds AS (SELECT min(year) AS low, max(year) AS high FROM population_estimates)
+    SELECT
+        h.*,
+        p.population,
+        p.year AS population_year,
+        CASE WHEN p.population > 0 THEN h.article_count * 100000.0 / p.population END
+            AS articles_per_100k,
+        CASE WHEN p.population > 0 THEN h.observed_article_count * 100000.0 / p.population END
+            AS observed_articles_per_100k
+    FROM historical_daily AS h
+    CROSS JOIN bounds AS b
+    LEFT JOIN population_estimates AS p
+        ON p.state = h.state
+        AND p.county_fips IS NOT DISTINCT FROM h.county_fips
+        AND p.year = LEAST(GREATEST(EXTRACT(YEAR FROM h.coverage_date)::int, b.low), b.high);
+
+DROP VIEW IF EXISTS historical_followup_per_capita;
+CREATE VIEW historical_followup_per_capita AS
+    WITH bounds AS (SELECT min(year) AS low, max(year) AS high FROM population_estimates)
+    SELECT
+        h.*,
+        p.population,
+        p.year AS population_year,
+        CASE WHEN p.population > 0 THEN h.article_count * 100000.0 / p.population END
+            AS articles_per_100k,
+        CASE WHEN p.population > 0 THEN h.observed_article_count * 100000.0 / p.population END
+            AS observed_articles_per_100k
+    FROM historical_followup AS h
+    CROSS JOIN bounds AS b
+    LEFT JOIN population_estimates AS p
+        ON p.state = h.state
+        AND p.county_fips IS NOT DISTINCT FROM h.county_fips
+        AND p.year = LEAST(GREATEST(EXTRACT(YEAR FROM h.coverage_date)::int, b.low), b.high);

@@ -1,6 +1,6 @@
 # Postgres serving contract
 
-`sql/postgres_schema.sql` creates four tables for the batch job, live stream, and dashboard. New Compose volumes initialize from this file. `make postgres-init` creates missing tables in the database configured by `POSTGRES_URL`. The Compose init mount does not rerun against existing volumes, so run `make postgres-init` after updating the schema.
+`sql/postgres_schema.sql` creates four coverage tables for the batch job, live stream, and dashboard, plus a Census `population_estimates` table (see below). New Compose volumes initialize from this file. `make postgres-init` creates missing tables in the database configured by `POSTGRES_URL`. The Compose init mount does not rerun against existing volumes, so run `make postgres-init` after updating the schema.
 
 These files contain ordinary PostgreSQL SQL. Compose or `initialize_postgres()` executes that SQL on the database server; saving the files alone does not create any database objects. The Python functions use the `psycopg` driver, not an ORM.
 
@@ -18,6 +18,12 @@ All coverage count tables (`historical_daily`, `historical_followup`, `live_cove
 GDELT assigns `NATURAL_DISASTER_*` tags by keyword, so some tags are mostly about something else: `ICE` is usually immigration news. `src/news_and_bias/tag_confidence.py` scores each tag by its `on_topic` share from the tag audit (`docs/gdelt_tag_audit.md`, `make audit-tags`). An article counts as high-confidence for a hazard when at least one of its tags that maps to that hazard scores `HIGH_CONFIDENCE` (0.6) or more. Tags the audit saw fewer than 10 times are unscored and never count.
 
 `high_confidence_article_count` follows `observed_article_count`: it is zero once at least one GKG file arrived and is never larger than `observed_article_count`. For complete-day comparisons, use it only where `gkg_day_complete` is true, as with `article_count`. Report both numbers: all-tags coverage (`observed_article_count` / `article_count`) and high-confidence coverage.
+
+## Population and per-capita views
+
+`population_estimates` holds US Census population estimates: one row per `state`, optional `county_fips` (state rows have it null), and `year`, with `population`, `vintage` and `source`. Load it with `make population` (`python -m news_and_bias.population download`, then `load`); a load replaces the whole table in one transaction.
+
+`historical_daily_per_capita` and `historical_followup_per_capita` return every row of their base table plus `population`, `population_year`, `articles_per_100k` and `observed_articles_per_100k`. Each row gets the estimate for its own geography and the year of its `coverage_date`, clamped to the loaded years. `articles_per_100k` is null wherever `article_count` is (incomplete archive days) and where no estimate matches: Connecticut's county rows, since the Census publishes planning regions (`09110`–`09190`) instead of counties. As with the base tables, compare state rows with state rows and county rows with county rows.
 
 ## Explicit column contract
 
