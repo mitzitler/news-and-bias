@@ -85,6 +85,8 @@ SCORE_COLUMNS = (
     "baseline_article_count",
 )
 
+POPULATION_COLUMNS = ("state", "county_fips", "county_name", "year", "population", "source")
+
 TABLE_SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], dict[str, Any]]] = {
     "historical_daily": (
         HISTORICAL_DAILY_COLUMNS,
@@ -131,6 +133,12 @@ TABLE_SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], 
             "model_version",
             "predicted_article_count",
         ),
+        {},
+    ),
+    "population": (
+        POPULATION_COLUMNS,
+        ("state", "county_fips", "year"),
+        ("state", "year", "population", "source"),
         {},
     ),
 }
@@ -405,6 +413,28 @@ def upsert_coverage_scores(
     batch_size: int = 1000,
 ) -> int:
     return _upsert_rows(connection, "coverage_scores", rows, batch_size)
+
+
+def upsert_population(
+    connection: psycopg.Connection,
+    rows: Iterable[Mapping[str, Any] | Any],
+    batch_size: int = 1000,
+) -> int:
+    return _upsert_rows(connection, "population", rows, batch_size)
+
+
+def read_population(
+    connection: psycopg.Connection, year: int | None = None
+) -> list[dict[str, Any]]:
+    """State and county populations for one year; the latest loaded year when year is None."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT state, county_fips, county_name, year, population FROM population "
+            "WHERE year = COALESCE(%s::integer, (SELECT max(year) FROM population)) "
+            "ORDER BY state, county_fips NULLS FIRST",
+            (year,),
+        )
+        return cursor.fetchall()
 
 
 def _read_coverage(

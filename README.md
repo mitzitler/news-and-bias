@@ -181,6 +181,13 @@ make load-historical ARGS="--input <printed-run-directory> --start 2025-07-05 --
 
 Set `POSTGRES_URL` in `.env` for another database. Loading replaces `historical_daily` by `coverage_date` and `historical_followup` by `event_start_date` in one transaction (preserving overlapping earlier event cohorts; pass `--start`/`--end` for explicit range replacement including empty datasets). The writer preserves missing counts as null and streams rows in batches. Batch, streaming, and dashboard callers share the snake_case functions documented in [the serving contract](docs/postgres_contract.md). All four tables support optional five-digit county FIPS codes. Reads default to state rows and do not silently truncate; a county filter selects county rows.
 
+To compare coverage per resident, load the Census Bureau's state and county population estimates
+(2020–2024) once. It downloads one CSV into `DATA_ROOT/raw/census/` and is safe to rerun:
+
+```bash
+make load-population
+```
+
 To run database integration tests, use an isolated test database:
 
 ```bash

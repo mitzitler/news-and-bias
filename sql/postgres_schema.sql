@@ -133,6 +133,19 @@ CREATE TABLE IF NOT EXISTS coverage_scores (
 CREATE INDEX IF NOT EXISTS coverage_scores_by_date
     ON coverage_scores (coverage_date DESC, state, disaster_type);
 
+-- Census Bureau population estimates, so coverage can be compared per resident. State rows have
+-- no county_fips; county rows use the same five-digit FIPS as historical_daily.
+CREATE TABLE IF NOT EXISTS population (
+    state TEXT NOT NULL CHECK (state ~ '^[A-Z]{2}$'),
+    county_fips TEXT CHECK (county_fips ~ '^[0-9]{5}$'),
+    county_name TEXT CHECK (county_name IS NULL OR county_fips IS NOT NULL),
+    year INTEGER NOT NULL CHECK (year BETWEEN 2000 AND 2100),
+    population BIGINT NOT NULL CHECK (population >= 0),
+    source TEXT NOT NULL CHECK (btrim(source) <> ''),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT population_key UNIQUE NULLS NOT DISTINCT (state, county_fips, year)
+);
+
 -- disaster_type stores the lowercase hazards.py key, so "Flood" can never sit beside "flood".
 -- Added by name so rerunning this file on an existing database adds it once.
 DO $$

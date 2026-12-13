@@ -96,6 +96,9 @@ Outputs: a training table for `train.py` and historical aggregates for the servi
 ### `batch/train.py`: batch layer, step 3
 Features may only come from GDELT, since NOAA records arrive months after the fact. NOAA supplies the labels. Save to `DATA_ROOT/models/<version>/` so the streaming job loads the newest one.
 
+### `batch/population.py`: reference data
+`make load-population` downloads the Census Bureau's state and county population estimates and upserts them into the `population` table, keyed like the coverage tables, so coverage can be compared per resident or used as a model feature.
+
 ### `serving/postgres.py`
 Writes aggregates to Postgres and reads them for the dashboard. Both layers write here: historical aggregates from `join.py`, live aggregates from the streaming job.
 
