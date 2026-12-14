@@ -8,6 +8,7 @@ src/news_and_bias/
 ├── config.py            settings from .env
 ├── schemas.py           GDELT / NOAA column definitions, Spark schemas
 ├── parsing.py           shared parsers  ← start here, with tests
+├── population.py        make population (Census estimates, per-capita join)
 ├── ingest/
 │   ├── __init__.py
 │   ├── poller.py        make poll

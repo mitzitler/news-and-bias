@@ -213,7 +213,7 @@ collapsible filter bar, and every chart has hover details and zoom. The tabs are
   news. Below it are every disaster ranked by coverage gap, a scatter of articles against harm, and
   the table behind them. The gap counts each onset's articles over days 0–14 from
   `historical_followup`, so an onset near the end of the dates isn't cut short; onsets whose window
-  isn't fully loaded, has a day with no GKG files, or (in confidence mode) is unscored are left out.
+  isn't fully loaded, has a day missing any GKG files, or (in confidence mode) is unscored are left out.
 - **Disaster timeline:** articles on each day 0–14 after one NOAA onset, from `historical_followup`.
 - **Live:** the newest 15-minute stream windows from `live_coverage`, and model scores once they exist.
 - **Findings:** empty until the team writes up conclusions from the real data (the `FINDINGS` list in
@@ -254,6 +254,39 @@ For the July 5–19, 2025 sample, follow-up days after July 19 (out to August 2)
 and show as gaps on the timeline. The pure data shaping
 lives in `serving/dashboard_data.py` and is unit tested; `tests/test_dashboard_app.py` renders the
 app with stubbed reads, so it needs no database.
+
+### Population and per-capita coverage
+
+Coverage can be compared per capita with US Census population estimates
+([Population Estimates Program](https://www.census.gov/programs-surveys/popest.html),
+county totals file `co-est2025-alldata.csv`, July 1 estimates for 2020–2025):
+
+```bash
+make population                 # download into DATA_ROOT/raw/census, then load Postgres
+```
+
+This fills `population_estimates` (one row per state or county FIPS and year). The views
+`historical_daily_per_capita` and `historical_followup_per_capita` add `population`,
+`population_year`, `articles_per_100k` (from the complete-day `article_count`) and
+`observed_articles_per_100k` to every row, matching state rows to the state estimate and
+county rows to the county estimate. On Parquet outputs, `add_population()` in
+`src/news_and_bias/population.py` adds the same columns in Spark. Connecticut county rows
+get no population, because the Census now publishes its planning regions instead of counties.
+
+## Speed layer (Kafka + Spark streaming)
+
+Run the Spark Structured Streaming handler after Kafka and Postgres are up:
+
+```bash
+make up
+make postgres-init
+make stream ARGS="--starting-offsets earliest"
+```
+
+On a cluster, omit `--master` / `SPARK_MASTER` and submit via `spark-submit` (for example `spark-submit --master yarn ...`) so `build_spark_session` uses the cluster master instead of overriding driver host or Python worker settings.
+
+- **Checkpoint resets**: `SPARK_CHECKPOINT_DIR` (default `DATA_ROOT/checkpoints/gdelt_stream`) stores window state and `spark.sql.shuffle.partitions` (default `8`). Deleting or resetting the checkpoint mid-window restarts streaming counters at zero and `upsert_live_coverage` will overwrite Postgres with smaller partial counts unless replayed from earlier offsets.
+- **Source counts vs. batch**: live windows compute `approx_count_distinct` over normalized `source_name` (falling back to URL hostname) because Structured Streaming restricts exact `count_distinct` in stateful streaming aggregations, whereas the batch pipeline computes exact `count_distinct` over URL hostname; live and historical `observed_source_count` values will therefore differ slightly.
 
 ## Where to start
 
