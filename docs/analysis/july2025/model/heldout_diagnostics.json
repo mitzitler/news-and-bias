@@ -1,0 +1,723 @@
+{
+  "inputs": [
+    "2025-07-01_2025-07-31/run-ac4f13c5e9f7482c8d5b5db7ac413002"
+  ],
+  "population_file": "co-est2025-alldata.csv",
+  "categorical_features": [
+    "disaster_type"
+  ],
+  "numeric_features": [
+    "log_baseline",
+    "log_damage_usd",
+    "log_deaths",
+    "log_injuries",
+    "log_noaa_events",
+    "noaa_window",
+    "log_population"
+  ],
+  "interpretation": "Retrospective conditional coverage; not a future forecast",
+  "targets": [
+    {
+      "target": "article_count",
+      "training": {
+        "rows": 14898,
+        "first_date": "2025-07-03",
+        "last_date": "2025-07-24",
+        "dates": 22
+      },
+      "holdout": {
+        "rows": 4639,
+        "first_date": "2025-07-25",
+        "last_date": "2025-07-31",
+        "dates": 7
+      },
+      "comparator_training_rate": 0.01483716137648993,
+      "metrics": {
+        "rows": 4639,
+        "rmse": 141.01960923139072,
+        "mae": 27.686580233356104,
+        "mean_poisson_deviance": 71.96108738066376,
+        "naive_rmse": 141.5631509858537,
+        "naive_mean_poisson_deviance": 76.48310599262591
+      },
+      "daily": [
+        {
+          "coverage_date": "2025-07-25",
+          "rows": 689,
+          "observed_mean": 18.772133526850507,
+          "predicted_mean": 28.499754912129436,
+          "comparator_mean": 29.04948229652089,
+          "rmse": 40.03231211907536,
+          "comparator_rmse": 45.206192365595314,
+          "mae": 19.954589914619106
+        },
+        {
+          "coverage_date": "2025-07-26",
+          "rows": 571,
+          "observed_mean": 12.677758318739054,
+          "predicted_mean": 18.738471507163673,
+          "comparator_mean": 16.712022505733145,
+          "rmse": 24.852513246885035,
+          "comparator_rmse": 29.190877994610126,
+          "mae": 13.46641753773704
+        },
+        {
+          "coverage_date": "2025-07-27",
+          "rows": 569,
+          "observed_mean": 5.6731107205623905,
+          "predicted_mean": 15.850284434840793,
+          "comparator_mean": 13.56742370326181,
+          "rmse": 25.36269383211306,
+          "comparator_rmse": 18.178386806985245,
+          "mae": 11.245127117206037
+        },
+        {
+          "coverage_date": "2025-07-28",
+          "rows": 690,
+          "observed_mean": 15.433333333333334,
+          "predicted_mean": 23.938591300107774,
+          "comparator_mean": 23.432135433698672,
+          "rmse": 37.616797210498795,
+          "comparator_rmse": 36.20208427229461,
+          "mae": 18.109090111365603
+        },
+        {
+          "coverage_date": "2025-07-29",
+          "rows": 678,
+          "observed_mean": 19.146017699115045,
+          "predicted_mean": 30.691943275531063,
+          "comparator_mean": 32.29417592187254,
+          "rmse": 49.30097060884917,
+          "comparator_rmse": 50.60281901906987,
+          "mae": 23.493235644196965
+        },
+        {
+          "coverage_date": "2025-07-30",
+          "rows": 714,
+          "observed_mean": 72.1610644257703,
+          "predicted_mean": 31.672200177453746,
+          "comparator_mean": 34.97330895886912,
+          "rmse": 340.8270497239615,
+          "comparator_rmse": 342.03521195513935,
+          "mae": 71.54616752222472
+        },
+        {
+          "coverage_date": "2025-07-31",
+          "rows": 728,
+          "observed_mean": 30.01236263736264,
+          "predicted_mean": 31.547275476246305,
+          "comparator_mean": 31.422702870896845,
+          "rmse": 81.75610147361232,
+          "comparator_rmse": 80.46570018585764,
+          "mae": 28.97511257301107
+        }
+      ],
+      "hazards": [
+        {
+          "disaster_type": "avalanche",
+          "rows": 129,
+          "observed_mean": 3.0232558139534884,
+          "predicted_mean": 9.980925218531798,
+          "comparator_mean": 37.68328444390329,
+          "rmse": 11.845549861536718,
+          "comparator_rmse": 55.53409455180246,
+          "mae": 7.533521736317103
+        },
+        {
+          "disaster_type": "coastal_hazard",
+          "rows": 115,
+          "observed_mean": 2.8521739130434782,
+          "predicted_mean": 13.26166286029765,
+          "comparator_mean": 36.36136687596659,
+          "rmse": 16.469423111282946,
+          "comparator_rmse": 54.66945898963691,
+          "mae": 11.174507061359522
+        },
+        {
+          "disaster_type": "cold",
+          "rows": 70,
+          "observed_mean": 1.8,
+          "predicted_mean": 12.179120923743959,
+          "comparator_mean": 46.37036849049574,
+          "rmse": 15.54972654856529,
+          "comparator_rmse": 69.38284935100867,
+          "mae": 10.398786259367716
+        },
+        {
+          "disaster_type": "debris_flow",
+          "rows": 210,
+          "observed_mean": 13.714285714285714,
+          "predicted_mean": 11.291315834821331,
+          "comparator_mean": 30.331750308257185,
+          "rmse": 57.63922060044314,
+          "comparator_rmse": 61.81485610957647,
+          "mae": 16.437011107422503
+        },
+        {
+          "disaster_type": "drought",
+          "rows": 287,
+          "observed_mean": 7.400696864111498,
+          "predicted_mean": 12.507092758156448,
+          "comparator_mean": 25.65965571111896,
+          "rmse": 14.35134514468044,
+          "comparator_rmse": 36.51342940846569,
+          "mae": 8.614900968495208
+        },
+        {
+          "disaster_type": "dust",
+          "rows": 24,
+          "observed_mean": 2.375,
+          "predicted_mean": 19.930976086779093,
+          "comparator_mean": 48.23684806508346,
+          "rmse": 22.74918096144188,
+          "comparator_rmse": 65.3718954953663,
+          "mae": 18.011566668276327
+        },
+        {
+          "disaster_type": "earthquake",
+          "rows": 278,
+          "observed_mean": 66.65107913669065,
+          "predicted_mean": 14.935149132078806,
+          "comparator_mean": 26.595505025190022,
+          "rmse": 365.99526640225395,
+          "comparator_rmse": 359.4296735069567,
+          "mae": 66.32897065247955
+        },
+        {
+          "disaster_type": "flood",
+          "rows": 356,
+          "observed_mean": 73.46348314606742,
+          "predicted_mean": 106.65232129737618,
+          "comparator_mean": 22.46333729174696,
+          "rmse": 177.3320819216065,
+          "comparator_rmse": 180.75065110835874,
+          "mae": 79.01274962710708
+        },
+        {
+          "disaster_type": "fog",
+          "rows": 1,
+          "observed_mean": 0.0,
+          "predicted_mean": 60.88489411261227,
+          "comparator_mean": 58.42874150061734,
+          "rmse": 60.88489411261227,
+          "comparator_rmse": 58.42874150061734,
+          "mae": 60.88489411261227
+        },
+        {
+          "disaster_type": "heat",
+          "rows": 315,
+          "observed_mean": 20.603174603174605,
+          "predicted_mean": 15.818549133484108,
+          "comparator_mean": 24.361394325606653,
+          "rmse": 31.201340629685536,
+          "comparator_rmse": 34.14166314433954,
+          "mae": 16.553195246881415
+        },
+        {
+          "disaster_type": "heavy_rain",
+          "rows": 311,
+          "observed_mean": 16.15434083601286,
+          "predicted_mean": 42.243763060842745,
+          "comparator_mean": 24.616043421456634,
+          "rmse": 58.60432643808631,
+          "comparator_rmse": 36.72113175801939,
+          "mae": 34.03414797138603
+        },
+        {
+          "disaster_type": "severe_storm",
+          "rows": 327,
+          "observed_mean": 20.535168195718654,
+          "predicted_mean": 18.685805105651895,
+          "comparator_mean": 23.755747318390494,
+          "rmse": 57.455161663694525,
+          "comparator_rmse": 63.7793874540644,
+          "mae": 19.670345400104107
+        },
+        {
+          "disaster_type": "tornado",
+          "rows": 310,
+          "observed_mean": 11.774193548387096,
+          "predicted_mean": 16.437455747175008,
+          "comparator_mean": 24.399281127339663,
+          "rmse": 25.228582754195983,
+          "comparator_rmse": 39.32665150109903,
+          "mae": 14.499761567993614
+        },
+        {
+          "disaster_type": "tropical_storm",
+          "rows": 344,
+          "observed_mean": 26.712209302325583,
+          "predicted_mean": 42.40158935426995,
+          "comparator_mean": 23.035728187794323,
+          "rmse": 41.37881197913178,
+          "comparator_rmse": 32.44083076121665,
+          "mae": 26.49260110888241
+        },
+        {
+          "disaster_type": "tsunami",
+          "rows": 174,
+          "observed_mean": 98.33908045977012,
+          "predicted_mean": 19.320165951726427,
+          "comparator_mean": 35.029429486341606,
+          "rmse": 464.26553215924906,
+          "comparator_rmse": 462.1024924633703,
+          "mae": 99.10733176493159
+        },
+        {
+          "disaster_type": "unmapped_gdelt",
+          "rows": 340,
+          "observed_mean": 14.444117647058823,
+          "predicted_mean": 14.228042441269094,
+          "comparator_mean": 23.285310148133497,
+          "rmse": 18.384208296689273,
+          "comparator_rmse": 21.613342465304072,
+          "mae": 9.3159117192517
+        },
+        {
+          "disaster_type": "volcano",
+          "rows": 225,
+          "observed_mean": 21.56,
+          "predicted_mean": 11.689572831143337,
+          "comparator_mean": 29.296337824046347,
+          "rmse": 87.71307474150542,
+          "comparator_rmse": 86.08127542929792,
+          "mae": 23.572943437456004
+        },
+        {
+          "disaster_type": "wildfire",
+          "rows": 342,
+          "observed_mean": 21.997076023391813,
+          "predicted_mean": 29.6031080445238,
+          "comparator_mean": 23.106058915551273,
+          "rmse": 25.78088572822153,
+          "comparator_rmse": 25.88513751842216,
+          "mae": 16.991390282372393
+        },
+        {
+          "disaster_type": "wind",
+          "rows": 261,
+          "observed_mean": 12.701149425287356,
+          "predicted_mean": 12.187681081402499,
+          "comparator_mean": 26.795799751217626,
+          "rmse": 23.091287410747352,
+          "comparator_rmse": 41.71126657241507,
+          "mae": 14.230610629069744
+        },
+        {
+          "disaster_type": "winter_storm",
+          "rows": 220,
+          "observed_mean": 4.713636363636364,
+          "predicted_mean": 8.769643550786924,
+          "comparator_mean": 29.42357472571717,
+          "rmse": 10.285221836355563,
+          "comparator_rmse": 44.09651639649858,
+          "mae": 6.305139836219567
+        }
+      ],
+      "calibration": [
+        {
+          "prediction_bin": "01: <1",
+          "rows": 17,
+          "observed_mean": 1.9411764705882353,
+          "predicted_mean": 0.7967818855733675,
+          "comparator_mean": 1.5212454281895262,
+          "rmse": 2.235953720924901,
+          "comparator_rmse": 2.0192004711921263,
+          "mae": 1.1443945850148678
+        },
+        {
+          "prediction_bin": "02: 1\u2013<5",
+          "rows": 948,
+          "observed_mean": 3.761603375527426,
+          "predicted_mean": 3.2871722631706537,
+          "comparator_mean": 6.140957104399367,
+          "rmse": 7.607584052095338,
+          "comparator_rmse": 8.346453251773289,
+          "mae": 2.9959868114088266
+        },
+        {
+          "prediction_bin": "03: 5\u2013<20",
+          "rows": 2167,
+          "observed_mean": 12.158283341024458,
+          "predicted_mean": 10.558225406891454,
+          "comparator_mean": 15.859617759818953,
+          "rmse": 40.83420438097836,
+          "comparator_rmse": 41.66295820232917,
+          "mae": 12.93194236035462
+        },
+        {
+          "prediction_bin": "04: 20\u2013<100",
+          "rows": 1310,
+          "observed_mean": 46.36564885496183,
+          "predicted_mean": 41.13389644434171,
+          "comparator_mean": 50.37285376390386,
+          "rmse": 228.477431856285,
+          "comparator_rmse": 229.7671715438136,
+          "mae": 49.53955065569373
+        },
+        {
+          "prediction_bin": "05: >=100",
+          "rows": 197,
+          "observed_mean": 150.85279187817258,
+          "predicted_mean": 215.06131890052694,
+          "comparator_mean": 86.2136986176042,
+          "rmse": 320.22200226960484,
+          "comparator_rmse": 318.46539860419773,
+          "mae": 165.7769799164006
+        }
+      ]
+    },
+    {
+      "target": "high_confidence_article_count",
+      "training": {
+        "rows": 14898,
+        "first_date": "2025-07-03",
+        "last_date": "2025-07-24",
+        "dates": 22
+      },
+      "holdout": {
+        "rows": 4639,
+        "first_date": "2025-07-25",
+        "last_date": "2025-07-31",
+        "dates": 7
+      },
+      "comparator_training_rate": 0.013935065905694231,
+      "metrics": {
+        "rows": 4639,
+        "rmse": 138.55789452459723,
+        "mae": 26.43337656282659,
+        "mean_poisson_deviance": 71.48412311194902,
+        "naive_rmse": 138.32092239755372,
+        "naive_mean_poisson_deviance": 75.20658846121265
+      },
+      "daily": [
+        {
+          "coverage_date": "2025-07-25",
+          "rows": 689,
+          "observed_mean": 17.21190130624093,
+          "predicted_mean": 26.739425820245497,
+          "comparator_mean": 27.283281488718462,
+          "rmse": 39.249719469728035,
+          "comparator_rmse": 44.437358129193356,
+          "mae": 19.033122516513572
+        },
+        {
+          "coverage_date": "2025-07-26",
+          "rows": 571,
+          "observed_mean": 11.693520140105079,
+          "predicted_mean": 17.65714951645352,
+          "comparator_mean": 15.69593597626088,
+          "rmse": 24.613861542252053,
+          "comparator_rmse": 28.629764440448685,
+          "mae": 13.026601941830164
+        },
+        {
+          "coverage_date": "2025-07-27",
+          "rows": 569,
+          "observed_mean": 4.978910369068541,
+          "predicted_mean": 15.021230893770209,
+          "comparator_mean": 12.74252794574366,
+          "rmse": 25.199180316648608,
+          "comparator_rmse": 17.40654430127577,
+          "mae": 10.925399168104104
+        },
+        {
+          "coverage_date": "2025-07-28",
+          "rows": 690,
+          "observed_mean": 14.173913043478262,
+          "predicted_mean": 22.50153189914635,
+          "comparator_mean": 22.00746782313369,
+          "rmse": 36.967901440230456,
+          "comparator_rmse": 35.24961077459684,
+          "mae": 17.300404131823665
+        },
+        {
+          "coverage_date": "2025-07-29",
+          "rows": 678,
+          "observed_mean": 17.67551622418879,
+          "predicted_mean": 28.752039563930964,
+          "comparator_mean": 30.330698603471067,
+          "rmse": 48.85328867863195,
+          "comparator_rmse": 48.9343298236314,
+          "mae": 22.736583270266042
+        },
+        {
+          "coverage_date": "2025-07-30",
+          "rows": 714,
+          "observed_mean": 65.8529411764706,
+          "predicted_mean": 29.532560027488252,
+          "comparator_mean": 32.84694106342213,
+          "rmse": 334.85090255803595,
+          "comparator_rmse": 334.9814608269718,
+          "mae": 68.02556111726135
+        },
+        {
+          "coverage_date": "2025-07-31",
+          "rows": 728,
+          "observed_mean": 26.53021978021978,
+          "predicted_mean": 29.590763740616776,
+          "comparator_mean": 29.512210882522915,
+          "rmse": 80.12463253245981,
+          "comparator_rmse": 75.54619347624606,
+          "mae": 27.380408900707604
+        }
+      ],
+      "hazards": [
+        {
+          "disaster_type": "avalanche",
+          "rows": 129,
+          "observed_mean": 0.4263565891472868,
+          "predicted_mean": 7.860075769562101,
+          "comparator_mean": 35.39215075876215,
+          "rmse": 11.117540375193446,
+          "comparator_rmse": 55.723480335466874,
+          "mae": 7.464025850678064
+        },
+        {
+          "disaster_type": "coastal_hazard",
+          "rows": 115,
+          "observed_mean": 2.8521739130434782,
+          "predicted_mean": 12.394434487472608,
+          "comparator_mean": 34.15060542784178,
+          "rmse": 15.257987062203256,
+          "comparator_rmse": 51.1968452654331,
+          "mae": 10.383961153757815
+        },
+        {
+          "disaster_type": "cold",
+          "rows": 70,
+          "observed_mean": 1.4285714285714286,
+          "predicted_mean": 10.942567112374476,
+          "comparator_mean": 43.5510624026961,
+          "rmse": 14.069559143532807,
+          "comparator_rmse": 65.25997424518252,
+          "mae": 9.524978769441415
+        },
+        {
+          "disaster_type": "debris_flow",
+          "rows": 210,
+          "observed_mean": 11.742857142857142,
+          "predicted_mean": 6.8808431991035865,
+          "comparator_mean": 28.48758794592411,
+          "rmse": 57.10682978381406,
+          "comparator_rmse": 61.153702681328724,
+          "mae": 13.592428647644459
+        },
+        {
+          "disaster_type": "drought",
+          "rows": 287,
+          "observed_mean": 7.400696864111498,
+          "predicted_mean": 12.014515403216034,
+          "comparator_mean": 24.099555459337953,
+          "rmse": 13.791368196199423,
+          "comparator_rmse": 34.00411761839551,
+          "mae": 8.256692678306843
+        },
+        {
+          "disaster_type": "dust",
+          "rows": 24,
+          "observed_mean": 2.375,
+          "predicted_mean": 17.912796722622375,
+          "comparator_mean": 45.30406051490409,
+          "rmse": 20.202049128457315,
+          "comparator_rmse": 61.30052944343015,
+          "mae": 16.070810605712406
+        },
+        {
+          "disaster_type": "earthquake",
+          "rows": 278,
+          "observed_mean": 66.65107913669065,
+          "predicted_mean": 14.464744270193746,
+          "comparator_mean": 24.978505383684208,
+          "rmse": 366.28735158547556,
+          "comparator_rmse": 360.1114076863,
+          "mae": 66.18466870654152
+        },
+        {
+          "disaster_type": "flood",
+          "rows": 356,
+          "observed_mean": 63.764044943820224,
+          "predicted_mean": 102.87730831035779,
+          "comparator_mean": 21.0975723508904,
+          "rmse": 153.43826132638915,
+          "comparator_rmse": 148.50518429232372,
+          "mae": 73.58083483254931
+        },
+        {
+          "disaster_type": "fog",
+          "rows": 1,
+          "observed_mean": 0.0,
+          "predicted_mean": 56.15310983457558,
+          "comparator_mean": 54.87628953662389,
+          "rmse": 56.15310983457558,
+          "comparator_rmse": 54.87628953662389,
+          "mae": 56.15310983457558
+        },
+        {
+          "disaster_type": "heat",
+          "rows": 315,
+          "observed_mean": 20.603174603174605,
+          "predicted_mean": 15.451687194400527,
+          "comparator_mean": 22.880228021233904,
+          "rmse": 31.372720026807503,
+          "comparator_rmse": 32.951323545756516,
+          "mae": 16.543382561696056
+        },
+        {
+          "disaster_type": "heavy_rain",
+          "rows": 311,
+          "observed_mean": 16.15434083601286,
+          "predicted_mean": 42.14155624383134,
+          "comparator_mean": 23.11939451969349,
+          "rmse": 59.24232857697447,
+          "comparator_rmse": 34.98608448590052,
+          "mae": 34.016651614709765
+        },
+        {
+          "disaster_type": "severe_storm",
+          "rows": 327,
+          "observed_mean": 19.40978593272171,
+          "predicted_mean": 18.140089566489397,
+          "comparator_mean": 22.31140419119072,
+          "rmse": 56.36630231666951,
+          "comparator_rmse": 61.94988250405185,
+          "mae": 18.84850735300325
+        },
+        {
+          "disaster_type": "tornado",
+          "rows": 310,
+          "observed_mean": 11.55483870967742,
+          "predicted_mean": 15.66313538185502,
+          "comparator_mean": 22.915811315484643,
+          "rmse": 24.5845202296652,
+          "comparator_rmse": 37.31851752158577,
+          "mae": 13.834137974609883
+        },
+        {
+          "disaster_type": "tropical_storm",
+          "rows": 344,
+          "observed_mean": 22.662790697674417,
+          "predicted_mean": 41.84575812303858,
+          "comparator_mean": 21.63516203249069,
+          "rmse": 41.7340474749378,
+          "comparator_rmse": 25.938059049026563,
+          "mae": 26.287923862081506
+        },
+        {
+          "disaster_type": "tsunami",
+          "rows": 174,
+          "observed_mean": 98.11494252873563,
+          "predicted_mean": 18.249672534595728,
+          "comparator_mean": 32.899649477730435,
+          "rmse": 464.4068225356621,
+          "comparator_rmse": 462.4713929384438,
+          "mae": 98.69035613824651
+        },
+        {
+          "disaster_type": "unmapped_gdelt",
+          "rows": 340,
+          "observed_mean": 2.6941176470588237,
+          "predicted_mean": 6.359552660425172,
+          "comparator_mean": 21.86956947593265,
+          "rmse": 6.825619219878419,
+          "comparator_rmse": 33.75111000747844,
+          "mae": 4.528641770251764
+        },
+        {
+          "disaster_type": "volcano",
+          "rows": 225,
+          "observed_mean": 18.826666666666668,
+          "predicted_mean": 10.367619794047231,
+          "comparator_mean": 27.515128265737616,
+          "rmse": 79.5148569507798,
+          "comparator_rmse": 78.16306153716427,
+          "mae": 21.692323587279525
+        },
+        {
+          "disaster_type": "wildfire",
+          "rows": 342,
+          "observed_mean": 21.997076023391813,
+          "predicted_mean": 29.32182423655742,
+          "comparator_mean": 21.701216670680548,
+          "rmse": 25.60263700641042,
+          "comparator_rmse": 25.099485857615804,
+          "mae": 16.85621450177283
+        },
+        {
+          "disaster_type": "wind",
+          "rows": 261,
+          "observed_mean": 12.701149425287356,
+          "predicted_mean": 11.676981768576352,
+          "comparator_mean": 25.16662224356956,
+          "rmse": 22.850551625138845,
+          "comparator_rmse": 39.437299717966845,
+          "mae": 13.939879844520098
+        },
+        {
+          "disaster_type": "winter_storm",
+          "rows": 220,
+          "observed_mean": 3.6636363636363636,
+          "predicted_mean": 7.132902245011835,
+          "comparator_mean": 27.63462919758223,
+          "rmse": 9.32394084080286,
+          "comparator_rmse": 42.879496405242655,
+          "mae": 5.724638152201182
+        }
+      ],
+      "calibration": [
+        {
+          "prediction_bin": "01: <1",
+          "rows": 45,
+          "observed_mean": 1.1111111111111112,
+          "predicted_mean": 0.7943447987943564,
+          "comparator_mean": 2.1001692660537397,
+          "rmse": 1.5861338427076046,
+          "comparator_rmse": 2.1726174571993777,
+          "mae": 0.9328721029499939
+        },
+        {
+          "prediction_bin": "02: 1\u2013<5",
+          "rows": 1187,
+          "observed_mean": 3.780960404380792,
+          "predicted_mean": 3.0950892080528094,
+          "comparator_mean": 7.153912991868852,
+          "rmse": 13.043618446598535,
+          "comparator_rmse": 13.927553830545543,
+          "mae": 3.7015224257410835
+        },
+        {
+          "prediction_bin": "03: 5\u2013<20",
+          "rows": 1997,
+          "observed_mean": 13.114672008012018,
+          "predicted_mean": 10.469089424978764,
+          "comparator_mean": 16.81935938417473,
+          "rmse": 61.09430040422884,
+          "comparator_rmse": 61.77943727473208,
+          "mae": 14.375821722679168
+        },
+        {
+          "prediction_bin": "04: 20\u2013<100",
+          "rows": 1217,
+          "observed_mean": 43.14543960558751,
+          "predicted_mean": 40.29454739211709,
+          "comparator_mean": 47.69588328036446,
+          "rmse": 229.00263115560992,
+          "comparator_rmse": 230.4152192485463,
+          "mae": 47.786369231176536
+        },
+        {
+          "prediction_bin": "05: >=100",
+          "rows": 193,
+          "observed_mean": 135.90673575129534,
+          "predicted_mean": 212.67455272724166,
+          "comparator_mean": 80.19522125106002,
+          "rmse": 301.832144555978,
+          "comparator_rmse": 290.5428449519751,
+          "mae": 162.3016589452486
+        }
+      ]
+    }
+  ],
+  "training_code_commit": "49e5aa81eb29f5ee87b9dec7e631d82983276cc8",
+  "created_date": "2026-12-14"
+}
