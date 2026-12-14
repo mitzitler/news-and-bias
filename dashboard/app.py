@@ -130,8 +130,14 @@ def hazard_label(hazard: str) -> str:
 
 
 def gap_phrase(
-    index: float, impact: float = 0, missing_days: int = 0, unscored_days: int = 0
+    index: float,
+    impact: float = 0,
+    missing_days: int = 0,
+    unscored_days: int = 0,
+    partial_days: int = 0,
 ) -> str:
+    if pd.isna(index) and partial_days:
+        return f"incomplete news for {partial_days:.0f} day{'s' if partial_days > 1 else ''}"
     if pd.isna(index) and unscored_days:
         return (
             f"confidence unavailable for {unscored_days:.0f} day{'s' if unscored_days > 1 else ''}"
@@ -198,14 +204,18 @@ def date_range(picked: tuple[date, ...]) -> tuple[date, date]:
 
 
 def gap_phrases(frame: pd.DataFrame) -> pd.Series:
+    def flags(kind: str) -> pd.Series:
+        return frame.get(f"excluded_{kind}_days", frame[f"{kind}_days"])
+
     return pd.Series(
         [
-            gap_phrase(index, impact, missing, unscored)
-            for index, impact, missing, unscored in zip(
+            gap_phrase(index, impact, missing, unscored, partial)
+            for index, impact, missing, unscored, partial in zip(
                 frame["coverage_index"],
                 frame["impact"],
-                frame["missing_days"],
-                frame["unscored_days"],
+                flags("missing"),
+                flags("unscored"),
+                flags("partial"),
                 strict=True,
             )
         ],
@@ -307,11 +317,19 @@ with gap_tab:
             # Each onset is scored over the FOLLOWUP_DAYS after it, which can run past `end`.
             windows = load_followup(start, end + timedelta(days=FOLLOWUP_DAYS))
             gaps = dd.coverage_gaps(windows, start, end, high_confidence=high_confidence)
+            # Ranking flags refer to excluded onset windows, which can extend past `end`.
+            # Keep them separate from diagnostics for the selected calendar dates.
+            gap_flags = ("partial_days", "missing_days", "unscored_days")
             table = table.merge(
-                gaps.loc[gaps["disaster_type"] == hazard, ["state", "coverage_index"]],
+                gaps.loc[
+                    gaps["disaster_type"] == hazard,
+                    ["state", "coverage_index", "incomplete_onsets", *gap_flags],
+                ].rename(columns={name: f"excluded_{name}" for name in gap_flags}),
                 on="state",
                 how="left",
             )
+            for name in ("incomplete_onsets", *(f"excluded_{name}" for name in gap_flags)):
+                table[name] = table[name].fillna(0).astype(int)
             table["state_name"] = table["state"].map(dd.STATE_NAMES).fillna(table["state"])
             table["gap"] = gap_phrases(table)
             # A median of 0 articles per unit of harm leaves nothing to compare against.
@@ -338,12 +356,13 @@ with gap_tab:
                     "There is no positive, observed typical coverage ratio for these dates, "
                     "so the relative gap can't be computed. Available articles and harm are shown."
                 )
-            untagged = dd.untagged_hazards(daily, high_confidence=high_confidence)
+            untagged = gaps.attrs.get("untagged_hazards", [])
             if untagged:
                 st.caption(
                     "Left out of the coverage gap: "
                     + ", ".join(hazard_label(value) for value in untagged)
-                    + ". GDELT tagged no articles for them anywhere in these dates, so their "
+                    + ". GDELT tagged no articles in their complete, comparable onset windows, "
+                    "so their "
                     "zeros say nothing about the news."
                 )
 
@@ -400,6 +419,7 @@ with gap_tab:
             unscored = table[~table["state"].isin(map_rows["state"])]
             no_harm = (
                 (unscored["impact"] <= 0)
+                & (unscored["partial_days"] == 0)
                 & (unscored["missing_days"] == 0)
                 & (unscored["unscored_days"] == 0)
             )
@@ -432,10 +452,13 @@ with gap_tab:
             )
             style(figure, 460).update_layout(margin={"l": 0, "r": 0, "t": 0, "b": 0})
             st.plotly_chart(figure, width="stretch", config=CHART_CONFIG)
-            if table["partial_days"].sum():
+            if table["partial_days"].sum() or gaps["partial_days"].sum():
                 st.caption(
-                    "Some days are missing GKG files; those days count only the articles "
-                    "that arrived."
+                    "Some days have only partial GKG files. Raw article totals show what "
+                    "arrived, but state shares and articles per impact are unavailable for "
+                    "incomplete selected periods. The coverage-gap ranking excludes each "
+                    "affected onset's entire window, both its articles and its harm. "
+                    "Excluded-window day counts describe omitted onsets, not the index."
                 )
             if table["missing_days"].sum():
                 st.caption(
@@ -453,7 +476,7 @@ with gap_tab:
             # Every disaster at once, ranked from least to most covered for its toll.
             scatter_gaps = gaps
             picked_types = sorted(gaps["disaster_type"].unique())
-            unindexed = int(gaps["coverage_index"].isna().sum()) if index_ok else 0
+            unindexed = int(gaps["articles"].isna().sum())
             gaps = gaps[gaps["coverage_index"].notna()]
             if not gaps.empty:
                 headline(
@@ -551,7 +574,8 @@ with gap_tab:
                 st.caption(
                     f"{unindexed} disaster{'s are' if unindexed > 1 else ' is'} left out because "
                     "none of their onsets has complete news for the onset day and the "
-                    f"{FOLLOWUP_DAYS} days after it (days not loaded yet, with no GKG files, "
+                    f"{FOLLOWUP_DAYS} days after it (days not loaded yet, "
+                    "with partial or no GKG files, "
                     "or unscored)."
                 )
 
@@ -635,7 +659,9 @@ with gap_tab:
                 st.dataframe(
                     table[
                         ["state_name", "articles", "share", "deaths", "damage_usd", "noaa_events",
-                         "coverage_index", "partial_days", "missing_days", "unscored_days"]
+                         "coverage_index", "partial_days", "missing_days", "unscored_days",
+                         "incomplete_onsets", "excluded_partial_days", "excluded_missing_days",
+                         "excluded_unscored_days"]
                     ],
                     hide_index=True,
                     width="stretch",
@@ -649,11 +675,24 @@ with gap_tab:
                         "coverage_index": st.column_config.NumberColumn(
                             "Coverage vs. typical", format="%.2f×"
                         ),
-                        "partial_days": st.column_config.NumberColumn("Partial days", format="%d"),
-                        "missing_days": st.column_config.NumberColumn("Missing days", format="%d"),
-                        "unscored_days": st.column_config.NumberColumn(
-                            "Unscored days", format="%d"
+                        "partial_days": st.column_config.NumberColumn(
+                            "Partial days (selected dates)", format="%d"
                         ),
+                        "missing_days": st.column_config.NumberColumn(
+                            "Missing days (selected dates)", format="%d"
+                        ),
+                        "unscored_days": st.column_config.NumberColumn(
+                            "Unscored days (selected dates)", format="%d"
+                        ),
+                        "incomplete_onsets": st.column_config.NumberColumn(
+                            "Excluded onsets", format="%d"
+                        ),
+                        **{
+                            f"excluded_{kind}_days": st.column_config.NumberColumn(
+                                f"{kind.capitalize()} days in excluded windows", format="%d"
+                            )
+                            for kind in ("partial", "missing", "unscored")
+                        },
                     },
                 )  # fmt: skip
 

@@ -80,6 +80,11 @@ def _baseline(frame: pd.DataFrame) -> pd.Series:
     return baseline
 
 
+def _comparable_news(articles: pd.Series, partial: pd.Series, missing: pd.Series) -> pd.Series:
+    """A comparison needs a complete archive day and an available selected count."""
+    return articles.notna() & ~partial & ~missing
+
+
 def _state_baselines(
     daily: pd.DataFrame, baseline_rows: Iterable[Mapping[str, Any]] | None
 ) -> pd.Series:
@@ -87,16 +92,19 @@ def _state_baselines(
 
     historical_daily only has a row when some hazard is active, so filtering to one hazard first
     would drop the quiet days from the denominator. The baseline table has every day; without it,
-    take one baseline per state and day from rows of any hazard.
+    take one baseline per state and day from rows of any hazard. An incomplete baseline
+    day invalidates the period's denominator, including quiet days with no hazard rows.
     """
     baseline = _state_only(_frame(baseline_rows or []))
     if baseline.empty:
         baseline = daily.drop_duplicates(["state", "coverage_date"])
     if baseline.empty:
         return pd.Series(dtype="Float64")
-    return (
+    totals = (
         baseline.assign(baseline=_baseline(baseline)).groupby("state")["baseline"].sum(min_count=1)
     )
+    complete = baseline["baseline_article_count"].notna().groupby(baseline["state"]).all()
+    return totals.where(complete)
 
 
 def has_high_confidence(rows: Iterable[Mapping[str, Any]]) -> bool:
@@ -147,6 +155,8 @@ def state_gap_table(
     """One row per state: coverage for a hazard next to what NOAA recorded.
 
     baseline_rows are the historical_baseline rows for the same dates; see _state_baselines.
+    Raw counts and harm remain visible. Ratios are unavailable when selected hazard days
+    are partial, missing, or unscored; a partial baseline also invalidates the share.
     """
     frame = _state_only(_frame(daily_rows))
     if frame.empty:
@@ -170,6 +180,7 @@ def state_gap_table(
         missing=missing,
         unscored=unscored,
         damage_usd=damage,
+        comparable=_comparable_news(articles, partial, missing),
     )
     table = (
         frame.groupby("state")
@@ -182,6 +193,7 @@ def state_gap_table(
             deaths=("deaths", lambda s: s.sum(min_count=1)),
             injuries=("injuries", lambda s: s.sum(min_count=1)),
             damage_usd=("damage_usd", "sum"),
+            comparable=("comparable", "all"),
         )
         .reset_index()
     )
@@ -191,9 +203,9 @@ def state_gap_table(
         table["damage_usd"] / DAMAGE_PER_IMPACT_USD
     )
     table["articles_per_impact"] = table["articles"] / table["impact"].where(table["impact"] > 0)
-    # Keep available raw counts visible, but do not compare a partly scored period
+    # Keep available raw counts visible, but do not compare an incomplete period
     # against the full period's baseline or harm.
-    table.loc[table["unscored_days"] > 0, ["share", "articles_per_impact"]] = float("nan")
+    table.loc[~table["comparable"], ["share", "articles_per_impact"]] = float("nan")
     return table[GAP_COLUMNS].sort_values("state", ignore_index=True)
 
 
@@ -235,6 +247,8 @@ def coverage_gaps(
     An onset counts only when its window is fully loaded, every day has all GKG files and, in
     confidence mode, every day is scored; otherwise its articles would be compared with its
     full harm. Pairs whose harmful onsets are all incomplete stay listed without an index.
+    partial_days, missing_days and unscored_days describe excluded windows only; a pair
+    can still have a valid index from its other, complete onsets.
 
     coverage_index is articles per unit of impact divided by the median of that ratio across
     pairs: 1 is typical, 0.1 is ten times less coverage than typical. When the median is 0 no
@@ -248,14 +262,18 @@ def coverage_gaps(
     frame = frame[
         frame["disaster_type"].isin(HAZARDS) & frame["event_start_date"].between(start, end)
     ]
-    untagged = set(untagged_hazards(frame.to_dict("records"), high_confidence=high_confidence))
-    frame = frame[~frame["disaster_type"].isin(untagged)]
     if frame.empty:
         return pd.DataFrame(columns=ONSET_GAP_COLUMNS)
 
     articles, partial, missing = _articles(frame, high_confidence)
     unscored = articles.isna() & ~missing if high_confidence else pd.Series(False, frame.index)
-    frame = frame.assign(articles=articles, partial=partial, missing=missing, unscored=unscored)
+    frame = frame.assign(
+        articles=articles,
+        partial=partial,
+        missing=missing,
+        unscored=unscored,
+        comparable=_comparable_news(articles, partial, missing),
+    )
     pair = ["state", "disaster_type"]
     onset = [*pair, "event_start_date"]
     onsets = (
@@ -265,6 +283,7 @@ def coverage_gaps(
             partial=("partial", "any"),
             missing=("missing", "any"),
             unscored=("unscored", "any"),
+            comparable=("comparable", "all"),
             # The onset's NOAA totals repeat on every row of its window.
             noaa_events=("noaa_event_count", "first"),
             deaths=("deaths", "first"),
@@ -279,12 +298,7 @@ def coverage_gaps(
     onsets = onsets[onsets["impact"] > 0]
     if onsets.empty:
         return pd.DataFrame(columns=ONSET_GAP_COLUMNS)
-    onsets["complete"] = (
-        (onsets["lags"] == FOLLOWUP_DAYS + 1)
-        & ~onsets["partial"]
-        & ~onsets["missing"]
-        & ~onsets["unscored"]
-    )
+    onsets["complete"] = (onsets["lags"] == FOLLOWUP_DAYS + 1) & onsets["comparable"]
 
     def per_pair(subset: pd.DataFrame, columns: list[str], **aggregations) -> pd.DataFrame:
         if subset.empty:
@@ -307,6 +321,16 @@ def coverage_gaps(
         windows = frame.merge(subset[onset], on=onset)
         return windows.drop_duplicates([*pair, "coverage_date"])
 
+    # Only complete, harmful onset windows can establish that a hazard was tagged.
+    # Articles on excluded windows must not make a zero-only hazard rankable.
+    eligible = window_days(onsets[onsets["complete"]])
+    totals = eligible.groupby("disaster_type")["articles"].sum(min_count=1)
+    untagged = sorted(totals[totals == 0].index)
+    onsets = onsets[~onsets["disaster_type"].isin(untagged)]
+    if onsets.empty:
+        result = pd.DataFrame(columns=ONSET_GAP_COLUMNS)
+        result.attrs["untagged_hazards"] = untagged
+        return result
     scored = onsets[onsets["complete"]]
     scored_pairs = set(zip(scored["state"], scored["disaster_type"], strict=True))
     unindexed = onsets[
@@ -325,7 +349,8 @@ def coverage_gaps(
         articles=("articles", lambda s: s.sum(min_count=1)),
     )
     flags = per_pair(
-        window_days(onsets),
+        # Diagnostics describe excluded windows, never days used in the index.
+        window_days(onsets[~onsets["complete"]]),
         ["partial_days", "missing_days", "unscored_days"],
         partial_days=("partial", "sum"),
         missing_days=("missing", "sum"),
@@ -337,7 +362,8 @@ def coverage_gaps(
         int(incomplete.get(key, 0))
         for key in zip(gaps["state"], gaps["disaster_type"], strict=True)
     ]
-    gaps["partial_days"] = gaps["partial_days"].fillna(0).astype(int)
+    for column in ("partial_days", "missing_days", "unscored_days"):
+        gaps[column] = gaps[column].fillna(0).astype(int)
     gaps["state_name"] = gaps["state"].map(STATE_NAMES).fillna(gaps["state"])
     gaps["articles"] = gaps["articles"].astype("Float64")
     gaps["articles_per_impact"] = gaps["articles"] / gaps["impact"].astype(float)
@@ -349,7 +375,9 @@ def coverage_gaps(
         gaps["articles_per_impact"].astype(float) / typical if typical > 0 else float("nan")
     )
     gaps.loc[~observed, "coverage_index"] = float("nan")
-    return gaps[ONSET_GAP_COLUMNS].sort_values("coverage_index", ignore_index=True)
+    result = gaps[ONSET_GAP_COLUMNS].sort_values("coverage_index", ignore_index=True)
+    result.attrs["untagged_hazards"] = untagged
+    return result
 
 
 def onsets(followup_rows: Iterable[Mapping[str, Any]]) -> pd.DataFrame:

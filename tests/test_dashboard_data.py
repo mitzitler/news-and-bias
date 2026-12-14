@@ -64,8 +64,10 @@ def test_partial_days_fall_back_to_observed_counts():
     ]
     tx = dd.state_gap_table(rows, "flood").iloc[0]
     assert tx["articles"] == 17
-    assert tx["baseline"] == 1800
+    assert pd.isna(tx["baseline"])
     assert tx["partial_days"] == 1
+    assert pd.isna(tx["share"])
+    assert pd.isna(tx["articles_per_impact"])
 
 
 def test_no_impact_or_baseline_leaves_ratios_blank():
@@ -428,3 +430,81 @@ def test_partial_archive_day_excludes_onset_from_ranking(confidence):
     assert gaps.loc["TX", "missing_days"] == 0
     assert pd.isna(gaps.loc["TX", "coverage_index"])
     assert gaps.loc["NY", "coverage_index"] == 1
+
+
+@pytest.mark.parametrize("confidence", [False, True])
+def test_partial_state_period_keeps_raw_counts_but_not_comparisons(confidence):
+    rows = [
+        daily(deaths=1, high_confidence_article_count=5),
+        daily(
+            day=DAY + timedelta(days=1),
+            deaths=10,
+            article_count=None,
+            observed_article_count=4,
+            high_confidence_article_count=2,
+        ),
+    ]
+    table = dd.state_gap_table(rows, "flood", high_confidence=confidence).iloc[0]
+    assert table["articles"] == (7 if confidence else 14)
+    assert table["deaths"] == 11
+    assert table["partial_days"] == 1
+    assert pd.isna(table["share"])
+    assert pd.isna(table["articles_per_impact"])
+
+
+@pytest.mark.parametrize("confidence", [False, True])
+def test_untagged_hazard_uses_only_complete_onset_windows(confidence):
+    partial = {
+        "article_count": None,
+        "observed_article_count": 9,
+        "high_confidence_article_count": 9,
+    }
+    rows = [
+        *window("TX", "fog", articles=0, deaths=1, high_confidence_article_count=0),
+        *window(
+            "NY", "fog", articles=0, deaths=1, high_confidence_article_count=0, days={0: partial}
+        ),
+        *window("CA", articles=4, deaths=1, high_confidence_article_count=4),
+    ]
+    gaps = dd.coverage_gaps(rows, DAY, DAY, high_confidence=confidence)
+    assert gaps["disaster_type"].tolist() == ["flood"]
+    assert gaps["coverage_index"].tolist() == [1]
+    assert gaps.attrs["untagged_hazards"] == ["fog"]
+
+
+def test_mixed_onsets_flag_excluded_window_without_changing_valid_index():
+    partial = {"article_count": None, "observed_article_count": 9}
+    gaps = gaps_for(
+        window("TX", deaths=100, days={0: partial}),
+        window("TX", onset=DAY + timedelta(days=1), articles=1, deaths=1),
+        window("NY", articles=1, deaths=1),
+    )
+    tx = gaps.loc["TX"]
+    assert tx["onsets"] == 1
+    assert tx["incomplete_onsets"] == 1
+    assert tx["partial_days"] == 1  # Diagnostic of the excluded onset, not indexed articles.
+    assert tx["articles"] == WINDOW_DAYS
+    assert tx["deaths"] == 1
+    assert tx["coverage_index"] == 1
+    assert gaps.loc["NY", ["partial_days", "missing_days", "unscored_days"]].tolist() == [0, 0, 0]
+
+
+def test_partial_baseline_on_quiet_day_does_not_inflate_news_share():
+    baseline = [
+        {
+            "state": "TX",
+            "coverage_date": DAY,
+            "baseline_article_count": 1000,
+            "observed_baseline_article_count": 1000,
+        },
+        {
+            "state": "TX",
+            "coverage_date": DAY + timedelta(days=1),
+            "baseline_article_count": None,
+            "observed_baseline_article_count": 10,
+        },
+    ]
+    tx = dd.state_gap_table([daily(deaths=1)], "flood", baseline_rows=baseline).iloc[0]
+    assert tx["articles"] == 10
+    assert pd.isna(tx["baseline"])
+    assert pd.isna(tx["share"])

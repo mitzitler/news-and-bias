@@ -1,5 +1,6 @@
 """Render the dashboard with stubbed serving reads, so it runs without Postgres."""
 
+import json
 import random
 from contextlib import nullcontext
 from datetime import UTC, date, datetime, timedelta
@@ -238,3 +239,36 @@ def test_dashboard_reports_unreachable_database(monkeypatch):
     app = AppTest.from_file(APP, default_timeout=60).run()
     assert not app.exception
     assert "Can't reach the serving database" in app.error[0].value
+
+
+def test_dashboard_explains_partial_onset_day_beyond_selected_dates(monkeypatch):
+    partial = {
+        "article_count": None,
+        "observed_article_count": 3,
+        "gkg_files_received": 80,
+        "gkg_day_complete": False,
+    }
+    # Selected date is complete; only the TX follow-up window has a partial day.
+    stub_reads(
+        monkeypatch,
+        [gap_row("TX", 10), gap_row("NY", 10)],
+        [*onset_window("TX", 10, days={7: partial}), *onset_window("NY", 10)],
+        [],
+        [],
+        source="real",
+    )
+    app = AppTest.from_file(APP, default_timeout=60).run()
+    assert not app.exception
+    table = app.dataframe[0].value.set_index("state_name")
+    assert table.loc["Texas", "partial_days"] == 0
+    assert table.loc["Texas", "excluded_partial_days"] == 1
+    assert table.loc["Texas", "incomplete_onsets"] == 1
+    assert pd.isna(table.loc["Texas", "coverage_index"])
+    assert table.loc["New York", "coverage_index"] == 1
+    captions = " ".join(caption.value for caption in app.caption)
+    assert "1 disaster is left out" in captions
+    assert "partial or no GKG files" in captions
+    assert "entire window" in captions
+    assert "count only the articles that arrived" not in captions
+    specs = [json.loads(chart.proto.spec) for chart in app.get("plotly_chart")]
+    assert "incomplete news for 1 day" in json.dumps(specs)

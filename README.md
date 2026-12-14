@@ -263,6 +263,7 @@ county totals file `co-est2025-alldata.csv`, July 1 estimates for 2020–2025):
 
 ```bash
 make population                 # download into DATA_ROOT/raw/census, then load Postgres
+make population ARGS="--input /path/to/co-est2025-alldata.csv"  # existing file; no download
 ```
 
 This fills `population_estimates` (one row per state or county FIPS and year). The views

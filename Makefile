@@ -45,9 +45,8 @@ postgres-init:  ## Create serving tables in the configured Postgres database
 load-historical:  ## Serving layer: load joined Parquet (ARGS="--input path")
 	uv run python -m news_and_bias.serving.postgres load-historical $(ARGS)
 
-population:  ## Bundle 9: download Census population estimates and load them into Postgres
-	uv run python -m news_and_bias.population download $(ARGS)
-	uv run python -m news_and_bias.population load $(ARGS)
+population:  ## Download and load Census estimates, or load an existing CSV with ARGS="--input path"
+	$(PYTHON) -m news_and_bias.population refresh $(ARGS)
 
 audit-tags:  ## Analysis: audit GDELT NATURAL_DISASTER_* tags -> docs/gdelt_tag_audit.md
 	uv run python scripts/gdelt_tag_audit.py $(ARGS)

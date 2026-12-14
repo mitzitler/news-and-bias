@@ -158,13 +158,11 @@ def replace_population(connection, rows: list[dict]) -> int:
     if not rows:
         raise ValueError("No population rows to load")
     columns = ", ".join(POPULATION_COLUMNS)
-    placeholders = ", ".join(["%s"] * len(POPULATION_COLUMNS))
     with connection.cursor() as cursor:
         cursor.execute("DELETE FROM population_estimates")
-        cursor.executemany(
-            f"INSERT INTO population_estimates ({columns}) VALUES ({placeholders})",
-            [tuple(row[column] for column in POPULATION_COLUMNS) for row in rows],
-        )
+        with cursor.copy(f"COPY population_estimates ({columns}) FROM STDIN") as copy:
+            for row in rows:
+                copy.write_row(tuple(row[column] for column in POPULATION_COLUMNS))
     return len(rows)
 
 
@@ -188,10 +186,12 @@ def main() -> None:
     for name, help_text in (
         ("download", "Download the Census county totals file into DATA_ROOT/raw/census"),
         ("load", "Load the downloaded file into the population_estimates table"),
+        ("refresh", "Download and load estimates, or load --input without downloading"),
     ):
         command = commands.add_parser(name, help=help_text)
         command.add_argument("--vintage", type=int, default=VINTAGE)
-    commands.choices["load"].add_argument("--input", type=Path, help="Census CSV to load")
+    for name in ("load", "refresh"):
+        commands.choices[name].add_argument("--input", type=Path, help="Census CSV to load")
     args = parser.parse_args()
 
     if args.command == "download":
@@ -200,7 +200,11 @@ def main() -> None:
 
     from news_and_bias.serving.postgres import connect_postgres
 
-    path = args.input or population_path(vintage=args.vintage)
+    path = args.input or (
+        download_population(args.vintage)
+        if args.command == "refresh"
+        else population_path(vintage=args.vintage)
+    )
     if not path.is_file():
         parser.error(f"{path} is missing; run the download command first")
     rows = read_population(path, vintage=args.vintage)
