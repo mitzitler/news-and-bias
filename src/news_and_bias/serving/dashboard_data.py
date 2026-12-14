@@ -232,7 +232,7 @@ def coverage_gaps(
     follow-up window instead (days 0 to FOLLOWUP_DAYS), and onsets of the same state and hazard
     share their articles: a day inside two windows counts once.
 
-    An onset counts only when its window is fully loaded, every day has GKG files and, in
+    An onset counts only when its window is fully loaded, every day has all GKG files and, in
     confidence mode, every day is scored; otherwise its articles would be compared with its
     full harm. Pairs whose harmful onsets are all incomplete stay listed without an index.
 
@@ -262,6 +262,7 @@ def coverage_gaps(
         frame.groupby(onset)
         .agg(
             lags=("coverage_lag_days", "nunique"),
+            partial=("partial", "any"),
             missing=("missing", "any"),
             unscored=("unscored", "any"),
             # The onset's NOAA totals repeat on every row of its window.
@@ -279,7 +280,10 @@ def coverage_gaps(
     if onsets.empty:
         return pd.DataFrame(columns=ONSET_GAP_COLUMNS)
     onsets["complete"] = (
-        (onsets["lags"] == FOLLOWUP_DAYS + 1) & ~onsets["missing"] & ~onsets["unscored"]
+        (onsets["lags"] == FOLLOWUP_DAYS + 1)
+        & ~onsets["partial"]
+        & ~onsets["missing"]
+        & ~onsets["unscored"]
     )
 
     def per_pair(subset: pd.DataFrame, columns: list[str], **aggregations) -> pd.DataFrame:
@@ -317,13 +321,13 @@ def coverage_gaps(
     )
     articles = per_pair(
         window_days(scored),
-        ["articles", "partial_days"],
+        ["articles"],
         articles=("articles", lambda s: s.sum(min_count=1)),
-        partial_days=("partial", "sum"),
     )
     flags = per_pair(
         window_days(onsets),
-        ["missing_days", "unscored_days"],
+        ["partial_days", "missing_days", "unscored_days"],
+        partial_days=("partial", "sum"),
         missing_days=("missing", "sum"),
         unscored_days=("unscored", "sum"),
     )

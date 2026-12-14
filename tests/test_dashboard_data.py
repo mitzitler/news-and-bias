@@ -4,6 +4,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import pandas as pd
+import pytest
 
 from news_and_bias.config import FOLLOWUP_DAYS
 from news_and_bias.serving import dashboard_data as dd
@@ -406,3 +407,24 @@ def test_hazards_gdelt_never_tagged_stay_out_of_the_comparison():
     )
     assert set(gaps["disaster_type"]) == {"flood"}
     assert gaps["typical"].iloc[0] == 2.5 * WINDOW_DAYS
+
+
+@pytest.mark.parametrize("confidence", [False, True])
+def test_partial_archive_day_excludes_onset_from_ranking(confidence):
+    partial = {
+        "article_count": None,
+        "observed_article_count": 1,
+        "high_confidence_article_count": 1,
+        "gkg_files_received": 1,
+        "gkg_day_complete": False,
+    }
+    gaps = gaps_for(
+        window("TX", articles=1, deaths=1, high_confidence_article_count=1, days={0: partial}),
+        window("NY", articles=1, deaths=1, high_confidence_article_count=1),
+        high_confidence=confidence,
+    )
+    assert gaps.loc["TX", "incomplete_onsets"] == 1
+    assert gaps.loc["TX", "partial_days"] == 1
+    assert gaps.loc["TX", "missing_days"] == 0
+    assert pd.isna(gaps.loc["TX", "coverage_index"])
+    assert gaps.loc["NY", "coverage_index"] == 1
