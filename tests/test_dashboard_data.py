@@ -251,16 +251,15 @@ def test_high_confidence_counts_flag_partial_days():
     assert tx["partial_days"] == 1
 
 
-def test_untagged_hazards_have_no_articles_anywhere():
-    # No hail articles anywhere: hail's zeros measure tagging, not coverage.
+def test_default_date_starts_at_first_complete_day():
     rows = [
-        daily(state="TX", hazard="hail", article_count=0, observed_article_count=0, deaths=1),
-        daily(state="OK", hazard="hail", article_count=0, observed_article_count=0, deaths=2),
-        daily(state="TX", article_count=40, deaths=1),
-        daily(state="NY", article_count=10, deaths=1),
-        daily(state="AZ", hazard="heat", article_count=None, observed_article_count=None),
+        daily(gkg_files_received=0),
+        daily(day=DAY + timedelta(days=1), gkg_files_received=87),
+        daily(day=DAY + timedelta(days=2), gkg_files_received=96),
     ]
-    assert dd.untagged_hazards(rows) == ["hail"]
+    assert dd.first_complete_date(rows) == DAY + timedelta(days=2)
+    assert dd.first_complete_date(rows[:2]) is None
+    assert dd.first_complete_date([]) is None
 
 
 def test_day_status_counts_complete_partial_and_missing_days():

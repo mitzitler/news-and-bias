@@ -1,6 +1,7 @@
 """Bundle 9: Census population estimates and per-capita coverage."""
 
 import os
+import shlex
 import subprocess
 import sys
 from contextlib import nullcontext
@@ -188,9 +189,18 @@ def test_postgres_per_capita_view(schema_dsn):
 def test_make_population_loads_existing_file_without_download(schema_dsn, tmp_path):
     path = tmp_path / "existing census.csv"
     path.write_bytes(CENSUS_CSV)
+    # Force a spaced interpreter path on every machine, including CI.
+    environment = tmp_path / "Python environment with spaces"
+    environment.symlink_to(Path(sys.executable).parent.parent, target_is_directory=True)
+    interpreter = environment / Path(sys.executable).parent.name / Path(sys.executable).name
     env = os.environ | {"POSTGRES_URL": schema_dsn, "DATA_ROOT": str(tmp_path / "unused")}
     result = subprocess.run(
-        ["make", "population", f"PYTHON={sys.executable}", f'ARGS=--input "{path}"'],
+        [
+            "make",
+            "population",
+            f"PYTHON={shlex.quote(str(interpreter))}",
+            f"ARGS=--input {shlex.quote(str(path))}",
+        ],
         cwd=Path(__file__).resolve().parents[1],
         env=env,
         capture_output=True,

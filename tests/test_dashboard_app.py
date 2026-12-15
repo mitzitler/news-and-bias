@@ -179,6 +179,9 @@ def test_dashboard_flags_days_with_no_news_data(monkeypatch):
     stub_reads(monkeypatch, daily, followup, [], [], source="batch run data/curated/run-1")
 
     app = AppTest.from_file(APP, default_timeout=60).run()
+    assert app.date_input(key="gap_dates").value == (later, later)
+    # Earlier loaded dates remain available for inspecting incompleteness.
+    app.date_input(key="gap_dates").set_value((day, later)).run()
     assert not app.exception
     assert any(
         "Real data" in block.value and "1 with no news data" in block.value
@@ -272,3 +275,39 @@ def test_dashboard_explains_partial_onset_day_beyond_selected_dates(monkeypatch)
     assert "count only the articles that arrived" not in captions
     specs = [json.loads(chart.proto.spec) for chart in app.get("plotly_chart")]
     assert "incomplete news for 1 day" in json.dumps(specs)
+
+
+def test_no_harm_shading_is_separate_from_unavailable_news_share(monkeypatch):
+    day, later = date(2025, 7, 5), date(2025, 7, 6)
+    partial = {
+        "article_count": None,
+        "observed_article_count": 3,
+        "gkg_files_received": 80,
+        "gkg_day_complete": False,
+    }
+    daily = [
+        gap_row("TX", 3, day, deaths=0, **partial),
+        gap_row("NY", 3, day, **partial),
+        gap_row("TX", 10, later, deaths=0),
+        gap_row("NY", 10, later),
+    ]
+    stub_reads(monkeypatch, daily, onset_window("NY", 10, later), [], [], source="real")
+    app = AppTest.from_file(APP, default_timeout=60).run()
+    assert not app.exception
+    assert app.date_input(key="gap_dates").value == (later, later)
+    assert any("first complete news day" in caption.value for caption in app.caption)
+    app.date_input(key="gap_dates").set_value((day, later)).run()
+    assert not app.exception
+
+    def texas_trace():
+        spec = json.loads(app.get("plotly_chart")[0].proto.spec)
+        return next(trace for trace in spec["data"] if "TX" in trace.get("locations", []))
+
+    trace = texas_trace()
+    assert trace["colorscale"][0][1] == "#dcdad3"  # No recorded harm, even with partial news.
+    assert "no NOAA impact" in json.dumps(trace["customdata"])
+    assert "share unavailable" in json.dumps(trace["customdata"])
+    assert ":.2%" not in trace["hovertemplate"]
+    app.radio(key="metric").set_value("Share of the state's news").run()
+    assert not app.exception
+    assert texas_trace()["colorscale"][0][1] == "#a9a69d"  # Missing share, not no-harm shading.

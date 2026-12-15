@@ -136,6 +136,8 @@ def gap_phrase(
     unscored_days: int = 0,
     partial_days: int = 0,
 ) -> str:
+    if pd.isna(index) and impact <= 0:
+        return "no NOAA impact"
     if pd.isna(index) and partial_days:
         return f"incomplete news for {partial_days:.0f} day{'s' if partial_days > 1 else ''}"
     if pd.isna(index) and unscored_days:
@@ -249,9 +251,11 @@ st.markdown(
 try:
     bounds = load_bounds()
     if bounds is not None:
+        loaded_daily = load_daily(*bounds)
+        default_start = dd.first_complete_date(loaded_daily) or bounds[0]
         st.markdown(
             f'<p class="source">'
-            f"{data_status(bounds, load_source(), dd.day_status(load_daily(*bounds)))}</p>",
+            f"{data_status(bounds, load_source(), dd.day_status(loaded_daily))}</p>",
             unsafe_allow_html=True,
         )
 except (psycopg.OperationalError, KeyError) as error:
@@ -273,13 +277,19 @@ with gap_tab:
             start, end = date_range(
                 dates_column.date_input(
                     "Dates",
-                    value=bounds,
+                    value=(default_start, bounds[1]),
                     min_value=bounds[0],
                     max_value=bounds[1],
                     format="YYYY-MM-DD",
                     key="gap_dates",
                 )
             )
+            if default_start > bounds[0]:
+                dates_column.caption(
+                    f"The initial range starts on {default_start:%b %d}, the first complete "
+                    "news day. Earlier loaded dates remain selectable; incomplete periods "
+                    "may have unavailable shares or coverage gaps."
+                )
             daily = load_daily(start, end)
             hazard_options = dd.hazards(daily)
             hazard = (
@@ -332,6 +342,14 @@ with gap_tab:
                 table[name] = table[name].fillna(0).astype(int)
             table["state_name"] = table["state"].map(dd.STATE_NAMES).fillna(table["state"])
             table["gap"] = gap_phrases(table)
+            table["share_label"] = table["share"].map(
+                lambda value: (
+                    "share unavailable" if pd.isna(value) else f"{value:.2%} of the state's news"
+                )
+            )
+            table["articles_label"] = table["articles"].map(
+                lambda value: "articles unavailable" if pd.isna(value) else f"{value:,.0f} articles"
+            )
             # A median of 0 articles per unit of harm leaves nothing to compare against.
             typical = float(gaps["typical"].iloc[0]) if not gaps.empty else float("nan")
             index_ok = typical > 0
@@ -405,11 +423,18 @@ with gap_tab:
                 color=color,
                 color_continuous_scale=scale,
                 range_color=range_color,
-                custom_data=["state_name", "gap", "articles", "deaths", "damage_usd", "share"],
+                custom_data=[
+                    "state_name",
+                    "gap",
+                    "articles_label",
+                    "deaths",
+                    "damage_usd",
+                    "share_label",
+                ],
             )
             hover = (
                 "<b>%{customdata[0]}</b><br>%{customdata[1]}<br>"
-                "%{customdata[2]:,.0f} articles · %{customdata[5]:.2%} of the state's news<br>"
+                "%{customdata[2]} · %{customdata[5]}<br>"
                 "%{customdata[3]:,.0f} deaths · $%{customdata[4]:,.0f} damage<extra></extra>"
             )
             figure.update_traces(
@@ -417,12 +442,9 @@ with gap_tab:
             )
             # States with rows but no color: no recorded harm, or news data missing.
             unscored = table[~table["state"].isin(map_rows["state"])]
-            no_harm = (
-                (unscored["impact"] <= 0)
-                & (unscored["partial_days"] == 0)
-                & (unscored["missing_days"] == 0)
-                & (unscored["unscored_days"] == 0)
-            )
+            # Harm and news completeness are separate facts. Only the gap map has
+            # a no-harm shade; unavailable shares/counts keep the missing-data shade.
+            no_harm = (unscored["impact"] <= 0) & (metric == "coverage_index")
             for shade, rows in ((NO_HARM, unscored[no_harm]), (UNOBSERVED, unscored[~no_harm])):
                 if rows.empty:
                     continue
@@ -436,7 +458,14 @@ with gap_tab:
                         marker_line_color="white",
                         marker_line_width=1,
                         customdata=rows[
-                            ["state_name", "gap", "articles", "deaths", "damage_usd", "share"]
+                            [
+                                "state_name",
+                                "gap",
+                                "articles_label",
+                                "deaths",
+                                "damage_usd",
+                                "share_label",
+                            ]
                         ],
                         hovertemplate=hover,
                     )

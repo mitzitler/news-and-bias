@@ -115,21 +115,14 @@ def hazards(rows: Iterable[Mapping[str, Any]]) -> list[str]:
     return sorted({row["disaster_type"] for row in rows})
 
 
-def untagged_hazards(
-    daily_rows: Iterable[Mapping[str, Any]], *, high_confidence: bool = False
-) -> list[str]:
-    """Hazards with no tagged articles anywhere in the rows.
-
-    GDELT rarely or never emits some themes (THUNDERSTORM_WIND, hail, lightning in July 2025),
-    so their zero counts measure the tagging, not the news. Comparing them would drag the
-    typical ratio to 0.
-    """
-    frame = _state_only(_frame(daily_rows))
+def first_complete_date(daily_rows: Iterable[Mapping[str, Any]]) -> date | None:
+    """First fully observed archive day; None keeps the picker on its loaded bounds."""
+    frame = _frame(daily_rows)
     if frame.empty:
-        return []
-    articles, _, _ = _articles(frame, high_confidence)
-    totals = articles.groupby(frame["disaster_type"]).sum(min_count=1)
-    return sorted(totals[totals == 0].index)
+        return None
+    files = frame.groupby("coverage_date")["gkg_files_received"].min().fillna(0)
+    complete = files[files >= 96]
+    return complete.index.min() if not complete.empty else None
 
 
 def day_status(daily_rows: Iterable[Mapping[str, Any]]) -> dict[str, int]:
@@ -253,8 +246,7 @@ def coverage_gaps(
     coverage_index is articles per unit of impact divided by the median of that ratio across
     pairs: 1 is typical, 0.1 is ten times less coverage than typical. When the median is 0 no
     pair gets an index. Only hazards.py hazards are scored: unmapped_noaa can never match an
-    article, and hazards GDELT never tagged in these windows are left out (see
-    untagged_hazards).
+    article, and hazards GDELT never tagged in eligible windows are left out.
     """
     frame = _state_only(_frame(followup_rows))
     if frame.empty:
