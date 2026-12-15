@@ -95,7 +95,7 @@ Decide as a team:
 Outputs: a training table for `train.py` and historical aggregates for the serving store.
 
 ### `batch/train.py`: batch layer, step 3
-Features may only come from GDELT, since NOAA records arrive months after the fact. NOAA supplies the labels. Save to `DATA_ROOT/models/<version>/` so the streaming job loads the newest one.
+A Poisson GLM predicts a state-day's disaster `article_count` from NOAA damage, deaths, injuries and event count, the hazard, the state's Census population, and baseline news volume. State dummies are off by default, since they would absorb the state gaps the findings look for. Coverage below the prediction is the "lack of coverage" signal. The holdout is the last dates, not a random sample of rows. Saved to `DATA_ROOT/models/<version>/` so the streaming job loads the newest one with `load_latest_model(spark)`; live rows have no NOAA record yet, so they score with zero impact (expected coverage from volume, population and hazard alone).
 
 ### `serving/postgres.py`
 Writes aggregates to Postgres and reads them for the dashboard. Both layers write here: historical aggregates from `join.py`, live aggregates from the streaming job.
