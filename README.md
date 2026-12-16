@@ -63,6 +63,10 @@ make clean-data
 make join ARGS="--start 2025-07-05 --end 2025-07-05"
 ```
 
+To run every batch step in order instead, use `make batch START=2025-07-05 END=2025-07-05`. It runs
+backfill, clean, join, then loads the new run into Postgres and trains, along with `make population`
+because training reads the Census file. It stops at the first step that fails. Postgres must be up.
+
 `DATA_ROOT` defaults to `./data`. The clean tables keep original GDELT disaster tags and NOAA event
 types for the 50 states and D.C. `clean/gdelt_baseline` counts distinct article URLs per state and
 UTC day from all GDELT web articles with a U.S. state mention. `clean/noaa_quality` records rejected

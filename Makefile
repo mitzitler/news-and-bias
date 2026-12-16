@@ -33,6 +33,33 @@ load-batch:  ## Load a complete batch range into the Bundle 1 serving tables
 train:  ## Batch layer: train and save the model
 	uv run python -m news_and_bias.batch.train $(ARGS)
 
+# The batch DAG. Each step waits for the ones it reads from and make stops at the first failure;
+# `make -j2 batch` runs load and train side by side. The single-step targets above are unchanged.
+.PHONY: batch batch-range batch-backfill batch-clean batch-join batch-load batch-train
+RANGE = --start $(START) --end $(END)
+RUNS = "$$(uv run python -c 'from news_and_bias.config import data_root; print(data_root())')/curated/disaster_coverage/$(START)_$(END)"
+
+batch: batch-load batch-train  ## Batch layer: backfill, clean, join, then load + train (START=… END=…)
+
+batch-range:
+	@test -n "$(START)" && test -n "$(END)" || { echo "Set both, e.g. make batch START=2025-07-01 END=2025-07-31"; exit 2; }
+
+batch-backfill: batch-range
+	uv run python -m news_and_bias.batch.backfill $(RANGE)
+
+batch-clean: batch-backfill
+	uv run python -m news_and_bias.batch.clean
+
+batch-join: batch-clean
+	uv run python -m news_and_bias.batch.join $(RANGE)
+
+batch-load: batch-join
+	uv run python -m news_and_bias.serving.postgres load-historical --require-range $(RANGE) \
+		--input "$$(ls -td $(RUNS)/run-*/ | head -1)"
+
+batch-train: batch-join population
+	uv run python -m news_and_bias.batch.train
+
 dashboard:  ## Serving layer: run the Streamlit dashboard
 	uv run streamlit run dashboard/app.py --server.headless true
 
