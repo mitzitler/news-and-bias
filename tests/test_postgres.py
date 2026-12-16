@@ -20,14 +20,19 @@ from news_and_bias.serving.postgres import (
     initialize_postgres,
     load_historical_parquet,
     read_coverage_scores,
+    read_historical_baseline,
+    read_historical_bounds,
     read_historical_daily,
     read_historical_followup,
     read_live_coverage,
+    read_metadata,
+    replace_historical_baseline,
     replace_historical_coverage,
     replace_historical_daily,
     replace_historical_followup,
     upsert_coverage_scores,
     upsert_live_coverage,
+    write_metadata,
 )
 
 
@@ -78,6 +83,7 @@ def test_serving_contract_tables_and_roundtrips(pg_connection) -> None:
         "article_count": None,
         "high_confidence_article_count": 0,
     }
+    assert read_historical_bounds(connection) is None
     assert replace_historical_daily(connection, [daily]) == 1
     daily_rows = read_historical_daily(connection, day, day, "NY")
     assert len(daily_rows) == 1
@@ -107,6 +113,7 @@ def test_serving_contract_tables_and_roundtrips(pg_connection) -> None:
     assert followup_rows[0]["article_count"] == 4
     # Daily and follow-up tables remain completely isolated.
     assert len(read_historical_daily(connection, day, day, "NY")) == 1
+    assert read_historical_bounds(connection) == (day, day)
 
     window_start = datetime(2030, 1, 15, tzinfo=UTC)
     window_end = datetime(2030, 1, 16, tzinfo=UTC)
@@ -151,6 +158,42 @@ def test_schema_is_idempotent(pg_connection) -> None:
     replace_historical_daily(pg_connection, [row])
     initialize_postgres(pg_connection)
     assert len(read_historical_daily(pg_connection, day, day)) == 1
+
+
+def test_baseline_replaces_its_range_and_metadata_upserts(pg_connection) -> None:
+    day = date(2030, 1, 15)
+
+    def baseline(state, offset, count):
+        return {
+            "state": state,
+            "coverage_date": day + timedelta(days=offset),
+            "baseline_article_count": count,
+            "observed_baseline_article_count": count,
+            "gkg_files_received": 96,
+            "gkg_day_complete": True,
+        }
+
+    replace_historical_baseline(pg_connection, [baseline("TX", 0, 10), baseline("TX", 5, 50)])
+    replace_historical_baseline(
+        pg_connection, [baseline("TX", 0, 20), baseline("NY", 1, 30)], start_date=day,
+        end_date=day + timedelta(days=1),
+    )  # fmt: skip
+    rows = read_historical_baseline(pg_connection, day, day + timedelta(days=5))
+    assert sorted((r["state"], r["baseline_article_count"]) for r in rows) == [
+        ("NY", 30),
+        ("TX", 20),
+        ("TX", 50),
+    ]
+    # A complete count on an incomplete day is rejected; the savepoint keeps the test schema.
+    with pytest.raises(psycopg.errors.CheckViolation), pg_connection.transaction():
+        replace_historical_baseline(
+            pg_connection, [{**baseline("TX", 9, 1), "gkg_day_complete": False}]
+        )
+
+    assert read_metadata(pg_connection, "historical_source") is None
+    write_metadata(pg_connection, "historical_source", "synthetic")
+    write_metadata(pg_connection, "historical_source", "batch run x")
+    assert read_metadata(pg_connection, "historical_source") == "batch run x"
 
 
 @pytest.mark.parametrize(
@@ -756,6 +799,72 @@ def test_parquet_reload_replaces_stale_rows_atomically(tmp_path, monkeypatch) ->
                 (r["event_start_date"], r["observed_article_count"])
                 for r in read_historical_followup(conn, day1, outside_day)
             ] == [(earlier_onset, 7)]
+
+        # An interrupted baseline is not a legacy run: reject it without changing any table.
+        baseline_dir = tmp_path / "baseline"
+        spark.createDataFrame(
+            [("TX", day1, 100, 100, 96, True)],
+            "state string, coverage_date date, baseline_article_count long, "
+            "observed_baseline_article_count long, gkg_files_received int, "
+            "gkg_day_complete boolean",
+        ).write.parquet(str(baseline_dir))
+        with connect_postgres(schema_dsn) as conn:
+            replace_historical_baseline(
+                conn,
+                [
+                    {
+                        "state": "TX",
+                        "coverage_date": day1,
+                        "baseline_article_count": 50,
+                        "observed_baseline_article_count": 50,
+                        "gkg_files_received": 96,
+                        "gkg_day_complete": True,
+                    }
+                ],
+            )
+
+        def snapshot():
+            with connect_postgres(schema_dsn) as conn:
+                return (
+                    read_historical_daily(conn, day1, outside_day),
+                    read_historical_followup(conn, day1, outside_day),
+                    read_historical_baseline(conn, day1, outside_day),
+                    read_metadata(conn, "historical_source"),
+                )
+
+        previous = snapshot()
+        (baseline_dir / "_SUCCESS").unlink()
+        for path in (None, str(baseline_dir), str(tmp_path / "typo")):
+            with pytest.raises(ValueError, match="missing _SUCCESS"):
+                load_historical_parquet(
+                    spark,
+                    daily_dir,
+                    followup_dir,
+                    dsn=schema_dsn,
+                    start_date=day1,
+                    end_date=day2,
+                    baseline_path=path,
+                )
+            assert snapshot() == previous
+        # Restore the marker on the fully written fixture: inferred and explicit paths load.
+        (baseline_dir / "_SUCCESS").touch()
+        for path in (None, str(baseline_dir)):
+            assert load_historical_parquet(
+                spark,
+                daily_dir,
+                followup_dir,
+                dsn=schema_dsn,
+                start_date=day1,
+                end_date=day2,
+                baseline_path=path,
+            ) == (1, 0)
+            assert snapshot()[2][0]["baseline_article_count"] == 100
+        # Truly absent legacy baseline output remains supported.
+        baseline_dir.rename(tmp_path / "saved_baseline")
+        assert load_historical_parquet(
+            spark, daily_dir, followup_dir, dsn=schema_dsn, start_date=day1, end_date=day2
+        ) == (1, 0)
+        assert snapshot()[2] == []
 
         # Reject out-of-range followup event_start_date and roll back the entire reload.
         write_fixture(

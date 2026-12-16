@@ -3,7 +3,7 @@
 import json
 import os
 import sys
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -12,6 +12,7 @@ from pyspark.sql import SparkSession
 
 from news_and_bias.serving.postgres import connect_postgres, initialize_postgres, read_live_coverage
 from news_and_bias.stream.handler import (
+    _stored_baselines,
     aggregate_live_windows,
     build_spark_session,
     extract_disaster_types,
@@ -716,6 +717,60 @@ def test_hazard_only_update_keeps_window_baseline(
         run = _run_to_postgres(local_spark, input_dir, tmp_path / "ckpt", dsn, schema_name)
     run()
     assert _tx_rows(dsn, schema_name, day) == {"flood": (2, 2), "wildfire": (1, 2)}
+
+
+def test_recover_baselines_batches_keys_and_keeps_windows_separate(isolated_pg_schema):
+    from contextlib import contextmanager
+
+    from news_and_bias.serving.postgres import upsert_live_coverage
+
+    dsn, schema_name = isolated_pg_schema
+    start = datetime(2025, 7, 5, 23, 45, tzinfo=UTC)
+    keys = {
+        ("TX", start + timedelta(minutes=15 * i), start + timedelta(minutes=15 * (i + 1)))
+        for i in range(1001)
+    }
+    rows = [
+        {
+            "state": state,
+            "coverage_date": begin.date(),
+            "disaster_type": "flood",
+            "window_start": begin,
+            "window_end": end,
+            "observed_article_count": 1,
+            "baseline_article_count": i,
+        }
+        for i, (state, begin, end) in enumerate(sorted(keys))
+    ]
+    # A county's much larger count must not replace its state's baseline.
+    rows.append(rows[0] | {"county_fips": "48265", "baseline_article_count": 999999})
+    calls = []
+    with connect_postgres(dsn) as connection:
+        connection.execute(
+            sql.SQL("SET LOCAL search_path TO {}").format(sql.Identifier(schema_name))
+        )
+        upsert_live_coverage(connection, rows)
+
+        class CountedConnection:
+            @contextmanager
+            def cursor(self):
+                with connection.cursor() as cursor:
+
+                    class CountedCursor:
+                        def execute(self, query, params):
+                            calls.append(len(params[0]))
+                            cursor.execute(query, params)
+
+                        def fetchall(self):
+                            return cursor.fetchall()
+
+                    yield CountedCursor()
+
+        found = _stored_baselines(CountedConnection(), keys)
+        assert sorted(calls) == [1, 1000]
+        assert found == {key: i for i, key in enumerate(sorted(keys))}
+        assert _stored_baselines(CountedConnection(), set()) == {}
+        assert len(calls) == 2
 
 
 def test_url_fragments_count_as_one_article_like_batch(local_spark) -> None:

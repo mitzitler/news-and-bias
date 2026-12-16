@@ -59,6 +59,15 @@ HISTORICAL_FOLLOWUP_COLUMNS = (
     "gkg_files_received",
     "gkg_day_complete",
 )
+HISTORICAL_BASELINE_COLUMNS = (
+    "state",
+    "county_fips",
+    "coverage_date",
+    "baseline_article_count",
+    "observed_baseline_article_count",
+    "gkg_files_received",
+    "gkg_day_complete",
+)
 LIVE_COLUMNS = (
     "state",
     "county_fips",
@@ -106,6 +115,12 @@ TABLE_SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], 
             "noaa_event_types": [],
             "gkg_day_complete": False,
         },
+    ),
+    "historical_baseline": (
+        HISTORICAL_BASELINE_COLUMNS,
+        ("state", "county_fips", "coverage_date"),
+        ("state", "coverage_date"),
+        {"gkg_day_complete": False},
     ),
     "live_coverage": (
         LIVE_COLUMNS,
@@ -390,6 +405,40 @@ def replace_historical_coverage(
     return daily_written, followup_written
 
 
+def replace_historical_baseline(
+    connection: psycopg.Connection,
+    rows: Iterable[Mapping[str, Any] | Any],
+    batch_size: int = 1000,
+    *,
+    start_date: date | None = None,
+    end_date: date | None = None,
+) -> int:
+    return _replace_historical_table(
+        connection,
+        "historical_baseline",
+        rows,
+        batch_size=batch_size,
+        start_date=start_date,
+        end_date=end_date,
+    )
+
+
+def write_metadata(connection: psycopg.Connection, key: str, value: str) -> None:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "INSERT INTO serving_metadata (key, value) VALUES (%s, %s) "
+            "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
+            (key, value),
+        )
+
+
+def read_metadata(connection: psycopg.Connection, key: str) -> str | None:
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT value FROM serving_metadata WHERE key = %s", (key,))
+        row = cursor.fetchone()
+    return None if row is None else row["value"]
+
+
 def upsert_live_coverage(
     connection: psycopg.Connection,
     rows: Iterable[Mapping[str, Any] | Any],
@@ -524,6 +573,28 @@ def read_historical_followup(
     )
 
 
+def read_historical_baseline(
+    connection: psycopg.Connection,
+    start_date: date,
+    end_date: date,
+    state: str | None = None,
+    limit: int | None = None,
+    *,
+    county_fips: str | None = None,
+    geography: str | None = None,
+) -> list[dict[str, Any]]:
+    return _read_coverage(
+        connection,
+        "historical_baseline",
+        start_date,
+        end_date,
+        state,
+        limit,
+        county_fips,
+        geography,
+    )
+
+
 def read_live_coverage(
     connection: psycopg.Connection,
     start_date: date,
@@ -568,6 +639,18 @@ def read_coverage_scores(
     )
 
 
+def read_historical_bounds(connection: psycopg.Connection) -> tuple[date, date] | None:
+    """First and last coverage_date in historical_daily, or None when it is empty."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT min(coverage_date) AS first, max(coverage_date) AS last FROM historical_daily"
+        )
+        row = cursor.fetchone()
+    if row is None or row["first"] is None:
+        return None
+    return row["first"], row["last"]
+
+
 def _date_bounds(df, column: str = "coverage_date") -> tuple[date, date] | None:
     from pyspark.sql import functions as F
 
@@ -587,11 +670,16 @@ def load_historical_parquet(
     start_date: date | None = None,
     end_date: date | None = None,
     skip_outside_range: bool = False,
+    baseline_path: str | None = None,
 ) -> tuple[int, int]:
     """Stream daily and follow-up Parquet outputs into Postgres in one transaction.
 
     With explicit bounds, a row outside them raises unless ``skip_outside_range`` is set, which
     reloads only that part of a larger output (daily by coverage_date, follow-up by onset).
+
+    A complete baseline/ output replaces historical_baseline over the daily range. When no
+    explicit path is given, look beside daily/. Only an absent inferred directory is treated
+    as a legacy run. An explicit missing path or an interrupted output fails before any writes.
     """
     if batch_size < 1:
         raise ValueError("batch_size must be positive")
@@ -602,11 +690,26 @@ def load_historical_parquet(
     if skip_outside_range and start_date is None:
         raise ValueError("skip_outside_range needs start_date and end_date")
 
-    for path in (daily_path, followup_path):
+    def complete(path: str) -> bool:
         marker = spark._jvm.org.apache.hadoop.fs.Path(f"{path.rstrip('/')}/_SUCCESS")
-        filesystem = marker.getFileSystem(spark._jsc.hadoopConfiguration())
-        if not filesystem.exists(marker):
+        return marker.getFileSystem(spark._jsc.hadoopConfiguration()).exists(marker)
+
+    def exists(path: str) -> bool:
+        location = spark._jvm.org.apache.hadoop.fs.Path(path)
+        return location.getFileSystem(spark._jsc.hadoopConfiguration()).exists(location)
+
+    for path in (daily_path, followup_path):
+        if not complete(path):
             raise ValueError(f"Incomplete Parquet output (missing _SUCCESS): {path}")
+    baseline_candidate = baseline_path
+    if baseline_candidate is None:
+        parent = daily_path.rstrip("/").rpartition("/")[0]
+        candidate = f"{parent}/baseline" if parent else "baseline"
+        if exists(candidate):
+            baseline_candidate = candidate
+    if baseline_candidate is not None and not complete(baseline_candidate):
+        raise ValueError(f"Incomplete Parquet output (missing _SUCCESS): {baseline_candidate}")
+    baseline_df = spark.read.parquet(baseline_candidate) if baseline_candidate is not None else None
 
     daily_df = spark.read.parquet(daily_path)
     followup_df = spark.read.parquet(followup_path)
@@ -626,6 +729,9 @@ def load_historical_parquet(
 
             daily_df = daily_df.where(F.col("coverage_date").between(start_date, end_date))
             followup_df = followup_df.where(F.col("event_start_date").between(start_date, end_date))
+            if baseline_df is not None:
+                in_range = F.col("coverage_date").between(start_date, end_date)
+                baseline_df = baseline_df.where(in_range)
         daily_iter = daily_df.toLocalIterator()
         followup_iter = followup_df.toLocalIterator()
     else:
@@ -636,7 +742,7 @@ def load_historical_parquet(
         followup_iter = followup_df.toLocalIterator() if raw_followup_range else ()
 
     with connect_postgres(dsn) as connection:
-        return replace_historical_coverage(
+        written = replace_historical_coverage(
             connection,
             daily_iter,
             followup_iter,
@@ -644,6 +750,17 @@ def load_historical_parquet(
             daily_range=daily_range,
             followup_range=followup_range,
         )
+        if daily_range is not None:
+            replace_historical_baseline(
+                connection,
+                baseline_df.toLocalIterator() if baseline_df is not None else (),
+                batch_size=batch_size,
+                start_date=daily_range[0],
+                end_date=daily_range[1],
+            )
+        run = daily_path.rstrip("/").removesuffix("/daily")
+        write_metadata(connection, "historical_source", f"batch run {run}")
+        return written
 
 
 def main() -> None:
@@ -667,6 +784,9 @@ def main() -> None:
     load_parser.add_argument("--daily", dest="daily_path", help="Path to daily Parquet directory")
     load_parser.add_argument(
         "--followup", dest="followup_path", help="Path to followup Parquet directory"
+    )
+    load_parser.add_argument(
+        "--baseline", dest="baseline_path", help="Path to baseline Parquet directory (optional)"
     )
     load_parser.add_argument("--start", dest="start_date", type=date.fromisoformat)
     load_parser.add_argument("--end", dest="end_date", type=date.fromisoformat)
@@ -730,6 +850,7 @@ def main() -> None:
             end_date=args.end_date,
             # Only passed when set, so default calls keep their existing signature.
             **({"skip_outside_range": True} if args.skip_outside_range else {}),
+            baseline_path=args.baseline_path,
         )
         print(
             f"Replaced {daily_written} historical daily rows and "

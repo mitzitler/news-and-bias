@@ -136,6 +136,13 @@ of a rerun still replace stale rows. Direct `load-historical` calls may omit bot
 ad-hoc loads, but then only the range present in the data is replaced. The shared loader streams
 rows in batches and replaces both tables in one transaction. Daily rows are replaced by coverage
 date; follow-ups by **event-start date**, preserving other onsets whose follow-up windows overlap.
+When the run has a `baseline/` output (every article per state and day, about anything), it replaces
+`historical_baseline` over the daily range; runs from before that output existed leave it empty, and
+the dashboard uses the labelled legacy fallback. A present baseline directory without `_SUCCESS`,
+or a missing path passed explicitly with `--baseline`, fails before any database changes. Only
+an absent automatically discovered baseline directory is considered a legacy run. In confidence
+mode, dates with news but no confidence scores are shown as **Unscored days**: available counts
+remain visible, while the affected state's share and comparative gap are left blank.
 Explicit date bounds also remove stale rows when the new result is empty. A failed second table
 rolls back both writes. This loader only replaces historical tables, never live counts or scores.
 
@@ -243,6 +250,58 @@ POSTGRES_TEST_DSN=postgresql://gdelt:gdelt@localhost:5432/gdelt uv run pytest te
 Each database test creates its own schema and rolls back its changes. CI runs these tests
 against Postgres 16; without `POSTGRES_TEST_DSN`, only the database tests are skipped.
 
+## Dashboard
+
+A Streamlit app (`dashboard/app.py`) that reads only from the serving tables. Each tab has a
+collapsible filter bar, and every chart has hover details and zoom. The tabs are:
+
+- **Coverage gap:** a US map of one disaster type by state, colored by coverage gap (articles per
+  unit of harm against the typical disaster in the chosen dates), articles, or share of the state's
+  news. Below it are every disaster ranked by coverage gap, a scatter of articles against harm, and
+  the table behind them. The gap counts each onset's articles over days 0–14 from
+  `historical_followup`, so an onset near the end of the dates isn't cut short; onsets whose window
+  isn't fully loaded, has a day missing any GKG files, or (in confidence mode) is unscored are left out.
+- **Disaster timeline:** articles on each day 0–14 after one NOAA onset, from `historical_followup`.
+- **Live:** the newest 15-minute stream windows from `live_coverage`, and model scores once they exist.
+- **Findings:** empty until the team writes up conclusions from the real data (the `FINDINGS` list in
+  `dashboard/app.py`).
+- **Glossary:** what each measure means and where it comes from.
+
+The look (Source Serif 4 headlines, Libre Franklin text) is set in `.streamlit/config.toml`.
+
+![Coverage gap tab, showing synthetic seed data](docs/dashboard_coverage_gap.png)
+
+*The Coverage gap tab running on `make seed-dashboard` data. The numbers are made up.*
+
+To try it before real data is loaded, fill a local Postgres with synthetic rows:
+
+```bash
+make up
+make seed-dashboard              # ARGS="--with-scores" also adds fake model scores
+make dashboard
+```
+
+The seed writes July 5–24, 2025 historical rows and the last six hours of live windows. The numbers
+are made up, and the script refuses to run against a non-local database. A line under the title says
+whether the loaded data is synthetic or a real batch run, which dates are loaded, and how many days
+had all of GDELT's files.
+
+Load real data into a **fresh** database. `make load-batch` only replaces the dates it loads, so over
+seeded data it would leave the seed's other dates and its synthetic live windows and scores in place.
+`make down` keeps the database volume; `docker compose down -v` deletes it:
+
+```bash
+docker compose down -v           # deletes the local database, including any seeded rows
+make up
+make load-batch ARGS="--input <run-directory> --start 2025-07-05 --end 2025-07-19"
+make dashboard
+```
+
+For the July 5–19, 2025 sample, follow-up days after July 19 (out to August 2) have no news data
+and show as gaps on the timeline. The pure data shaping
+lives in `serving/dashboard_data.py` and is unit tested; `tests/test_dashboard_app.py` renders the
+app with stubbed reads, so it needs no database.
+
 ### Population and per-capita coverage
 
 Coverage can be compared per capita with US Census population estimates
@@ -251,6 +310,7 @@ county totals file `co-est2025-alldata.csv`, July 1 estimates for 2020–2025):
 
 ```bash
 make population                 # download into DATA_ROOT/raw/census, then load Postgres
+make population ARGS="--input /path/to/co-est2025-alldata.csv"  # existing file; no download
 ```
 
 This fills `population_estimates` (one row per state or county FIPS and year). The views

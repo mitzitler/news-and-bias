@@ -9,6 +9,7 @@ from news_and_bias.batch.clean import daily_news_baseline
 from news_and_bias.batch.join import (
     aggregate_disaster_news,
     aggregate_noaa,
+    baseline_columns,
     daily_coverage,
     expand_event_days,
     followup_coverage,
@@ -58,7 +59,7 @@ def test_county_matching_and_state_fallback(monkeypatch, tmp_path):
         names = events.filter("county_fips IS NOT NULL").select(
             "state", "county_fips", F.col("cz_name").alias("county_name")
         )
-        daily_outputs, timelines = [], []
+        daily_outputs, timelines, baselines = [], [], []
         for county in (False, True):
             noaa = aggregate_noaa(events, county=county)
             news = aggregate_disaster_news(articles, county=county)
@@ -73,6 +74,7 @@ def test_county_matching_and_state_fallback(monkeypatch, tmp_path):
             )
             daily_outputs.append(stored)
             timelines.append(timeline)
+            baselines.append(baseline_columns(baseline, archives))
             rows = {r.county_fips: r for r in stored.collect()}
             if not county:
                 assert len(rows) == 1
@@ -100,8 +102,15 @@ def test_county_matching_and_state_fallback(monkeypatch, tmp_path):
             assert "coverage_share" not in stored.columns
             assert "within_noaa_window" not in timeline.columns
         output = str(tmp_path / "run-example")
-        write_coverage_outputs(daily_outputs, timelines, output)
+        write_coverage_outputs(daily_outputs, timelines, output, baselines)
         assert spark.read.parquet(f"{output}/daily").count() == 4
+        state_baseline = (
+            spark.read.parquet(f"{output}/baseline")
+            .filter("county_fips IS NULL AND coverage_date = DATE '2025-07-05'")
+            .collect()
+        )
+        assert [(r.state, r.baseline_article_count) for r in state_baseline] == [("TX", 4)]
+        assert state_baseline[0].gkg_day_complete
         assert spark.read.parquet(f"{output}/followup").count() == 45
         assert (tmp_path / "run-example/daily/_SUCCESS").exists()
         assert (tmp_path / "run-example/followup/_SUCCESS").exists()

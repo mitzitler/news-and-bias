@@ -4,6 +4,7 @@ import os
 import sys
 from argparse import ArgumentParser
 from datetime import UTC, datetime, timedelta
+from itertools import islice
 from pathlib import Path
 from urllib.parse import urldefrag, urlsplit
 
@@ -238,20 +239,36 @@ BASELINE_CACHE_RETENTION = timedelta(days=2)
 
 
 def _stored_baselines(connection, keys: set[WindowKey]) -> dict[WindowKey, int]:
-    """Baselines already in Postgres for these state windows, from any hazard row."""
+    """Recover state-window baselines in bounded batches, including after a restart."""
     found: dict[WindowKey, int] = {}
+    pending = iter(keys)
     with connection.cursor() as cursor:
-        for state, window_start, window_end in keys:
+        while batch := list(islice(pending, 1000)):
             cursor.execute(
-                "SELECT max(baseline_article_count) AS baseline FROM live_coverage "
-                "WHERE state = %s AND county_fips IS NULL AND coverage_date = %s "
-                "AND window_start = %s AND window_end = %s",
-                (state, window_start.date(), window_start, window_end),
+                "WITH requested AS (SELECT * FROM unnest(%s::text[], %s::date[], "
+                "%s::timestamptz[], %s::timestamptz[]) "
+                "AS k(state, coverage_date, window_start, window_end)) "
+                "SELECT k.state, k.window_start, k.window_end, "
+                "max(l.baseline_article_count) AS baseline "
+                "FROM requested k JOIN live_coverage l ON l.state = k.state "
+                "AND l.coverage_date = k.coverage_date AND l.window_start = k.window_start "
+                "AND l.window_end = k.window_end AND l.county_fips IS NULL "
+                "GROUP BY k.state, k.window_start, k.window_end",
+                (
+                    [key[0] for key in batch],
+                    [key[1].date() for key in batch],
+                    [key[1] for key in batch],
+                    [key[2] for key in batch],
+                ),
             )
-            row = cursor.fetchone()
-            value = row["baseline"] if isinstance(row, dict) else (row[0] if row else None)
-            if value is not None:
-                found[(state, window_start, window_end)] = int(value)
+            for row in cursor.fetchall():
+                state, start, end, value = (
+                    (row["state"], row["window_start"], row["window_end"], row["baseline"])
+                    if isinstance(row, dict)
+                    else row
+                )
+                if value is not None:
+                    found[(state, start, end)] = int(value)
     return found
 
 

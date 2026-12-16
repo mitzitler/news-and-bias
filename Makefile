@@ -1,4 +1,4 @@
-.PHONY: help up down poll stream backfill clean-data join train dashboard postgres-init load-historical audit-tags population test test-serving lint fmt
+.PHONY: help up down poll stream backfill clean-data join train dashboard postgres-init load-historical seed-dashboard audit-tags test test-serving lint fmt population
 
 PYTHON ?= $(if $(shell command -v uv 2>/dev/null),uv run python,.venv/bin/python)
 
@@ -34,7 +34,10 @@ train:  ## Batch layer: train and save the model
 	uv run python -m news_and_bias.batch.train $(ARGS)
 
 dashboard:  ## Serving layer: run the Streamlit dashboard
-	uv run streamlit run dashboard/app.py
+	uv run streamlit run dashboard/app.py --server.headless true
+
+seed-dashboard:  ## Fill local Postgres with synthetic rows for the dashboard (ARGS="--with-scores")
+	uv run python scripts/seed_dashboard.py $(ARGS)
 
 postgres-init:  ## Create serving tables in the configured Postgres database
 	uv run python -m news_and_bias.serving.postgres init $(ARGS)
@@ -42,9 +45,8 @@ postgres-init:  ## Create serving tables in the configured Postgres database
 load-historical:  ## Serving layer: load joined Parquet (ARGS="--input path")
 	uv run python -m news_and_bias.serving.postgres load-historical $(ARGS)
 
-population:  ## Bundle 9: download Census population estimates and load them into Postgres
-	uv run python -m news_and_bias.population download $(ARGS)
-	uv run python -m news_and_bias.population load $(ARGS)
+population:  ## Download and load Census estimates, or load an existing CSV with ARGS="--input path"
+	$(PYTHON) -m news_and_bias.population refresh $(ARGS)
 
 audit-tags:  ## Analysis: audit GDELT NATURAL_DISASTER_* tags -> docs/gdelt_tag_audit.md
 	uv run python scripts/gdelt_tag_audit.py $(ARGS)

@@ -25,8 +25,10 @@ src/news_and_bias/
 │   └── train.py         make train
 └── serving/
     ├── __init__.py
-    └── postgres.py
+    ├── postgres.py
+    └── dashboard_data.py
 dashboard/app.py         make dashboard
+scripts/seed_dashboard.py  make seed-dashboard
 sql/bigquery_gkg_pull.sql
 sql/postgres_schema.sql
 tests/test_parsing.py    make test
@@ -101,10 +103,12 @@ A Poisson GLM predicts a state-day's disaster `article_count` from NOAA damage, 
 Writes aggregates to Postgres and reads them for the dashboard. Both layers write here: historical aggregates from `join.py`, live aggregates from the streaming job.
 
 ### `dashboard/app.py`
-Streamlit, reading only from Postgres. Ideas:
-- US map (Plotly choropleth) of coverage vs. NOAA damage/deaths by state
-- timeline for one disaster: articles per day vs. NOAA event dates
-- live panel of the latest scored events
+Streamlit, reading only from Postgres. Three tabs:
+- coverage gap: US map (Plotly choropleth) of one disaster type's coverage by state, plus a scatter of coverage against NOAA deaths and damage
+- disaster timeline: articles per day for the 14 days after one NOAA onset
+- live: the newest stream windows, and model scores once they exist
+
+Data shaping lives in `serving/dashboard_data.py` so it can be unit tested without Streamlit. `scripts/seed_dashboard.py` fills a local database with synthetic rows for development.
 
 ### `sql/bigquery_gkg_pull.sql`
 Query `gdelt-bq.gdeltv2.gkg_partitioned`. BigQuery bills by bytes scanned and GKG is huge:

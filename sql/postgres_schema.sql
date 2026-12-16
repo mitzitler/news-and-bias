@@ -167,6 +167,34 @@ CREATE OR REPLACE VIEW historical_followup_state AS
 CREATE OR REPLACE VIEW historical_followup_county AS
     SELECT *, 'county'::text AS geography_level FROM historical_followup WHERE county_fips IS NOT NULL;
 
+-- Every GDELT article per state (or county) and day, about anything. historical_daily only has a
+-- row when a hazard is active, so shares of the state's news must divide by this table instead.
+CREATE TABLE IF NOT EXISTS historical_baseline (
+    state TEXT NOT NULL CHECK (state ~ '^[A-Z]{2}$'),
+    county_fips TEXT CHECK (county_fips ~ '^[0-9]{5}$'),
+    coverage_date DATE NOT NULL,
+    baseline_article_count BIGINT CHECK (baseline_article_count >= 0),
+    observed_baseline_article_count BIGINT CHECK (observed_baseline_article_count >= 0),
+    gkg_files_received INTEGER CHECK (gkg_files_received BETWEEN 0 AND 96),
+    gkg_day_complete BOOLEAN NOT NULL DEFAULT FALSE,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT historical_baseline_complete_count CHECK (
+        baseline_article_count IS NULL OR gkg_day_complete
+    ),
+    CONSTRAINT historical_baseline_key UNIQUE NULLS NOT DISTINCT
+        (state, county_fips, coverage_date)
+);
+
+CREATE INDEX IF NOT EXISTS historical_baseline_by_date
+    ON historical_baseline (coverage_date DESC, state);
+
+-- Where the loaded historical rows came from ('synthetic' from seed-dashboard, or a batch run).
+CREATE TABLE IF NOT EXISTS serving_metadata (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- Bundle 9: Census population estimates (state rows have county_fips NULL), for per-capita reads.
 CREATE TABLE IF NOT EXISTS population_estimates (
     state TEXT NOT NULL CHECK (state ~ '^[A-Z]{2}$'),

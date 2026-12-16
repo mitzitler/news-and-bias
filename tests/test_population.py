@@ -1,8 +1,12 @@
 """Bundle 9: Census population estimates and per-capita coverage."""
 
 import os
+import shlex
+import subprocess
 import sys
+from contextlib import nullcontext
 from datetime import date
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -10,6 +14,7 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 from pyspark.sql import SparkSession
 
+from news_and_bias import population
 from news_and_bias.population import (
     add_population,
     parse_population,
@@ -179,3 +184,68 @@ def test_postgres_per_capita_view(schema_dsn):
     # 2026 is past the newest estimate, so the county row uses 2025
     assert rows[1]["county_fips"] == "48201" and rows[1]["population_year"] == 2025
     assert float(rows[1]["articles_per_100k"]) == pytest.approx(10.0)
+
+
+def test_make_population_loads_existing_file_without_download(schema_dsn, tmp_path):
+    path = tmp_path / "existing census.csv"
+    path.write_bytes(CENSUS_CSV)
+    # Force a spaced interpreter path on every machine, including CI.
+    environment = tmp_path / "Python environment with spaces"
+    environment.symlink_to(Path(sys.executable).parent.parent, target_is_directory=True)
+    interpreter = environment / Path(sys.executable).parent.name / Path(sys.executable).name
+    env = os.environ | {"POSTGRES_URL": schema_dsn, "DATA_ROOT": str(tmp_path / "unused")}
+    result = subprocess.run(
+        [
+            "make",
+            "population",
+            f"PYTHON={shlex.quote(str(interpreter))}",
+            f"ARGS=--input {shlex.quote(str(path))}",
+        ],
+        cwd=Path(__file__).resolve().parents[1],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "Loaded 11 population rows" in result.stdout
+    assert not (tmp_path / "unused").exists()
+    with connect_postgres(schema_dsn) as connection:
+        row = connection.execute(
+            "SELECT county_name FROM population_estimates WHERE county_fips = '48999'"
+        ).fetchone()
+        assert row["county_name"] == "Doña Test County"
+
+
+def test_refresh_downloads_then_loads_the_requested_vintage(monkeypatch, tmp_path):
+    path = tmp_path / "census.csv"
+    path.write_bytes(CENSUS_CSV)
+    downloads, loaded = [], []
+
+    def download(vintage):
+        downloads.append(vintage)
+        return path
+
+    monkeypatch.setattr(population, "download_population", download)
+    monkeypatch.setattr(population, "replace_population", lambda conn, rows: loaded.extend(rows))
+    monkeypatch.setattr("news_and_bias.serving.postgres.connect_postgres", lambda: nullcontext())
+    monkeypatch.setattr(sys, "argv", ["population", "refresh", "--vintage", "2025"])
+    population.main()
+    assert downloads == [2025]
+    assert len(loaded) == 11
+    assert all(row["vintage"] == 2025 for row in loaded)
+
+
+def test_population_copy_failure_rolls_back_replacement(schema_dsn):
+    from psycopg.errors import UniqueViolation
+
+    rows = parse_population(CENSUS_CSV, vintage=2025)
+    with connect_postgres(schema_dsn) as connection:
+        replace_population(connection, rows)
+    with pytest.raises(UniqueViolation), connect_postgres(schema_dsn) as connection:
+        replace_population(connection, [rows[0], rows[0]])
+    with connect_postgres(schema_dsn) as connection:
+        assert (
+            connection.execute("SELECT count(*) AS n FROM population_estimates").fetchone()["n"]
+            == 11
+        )
