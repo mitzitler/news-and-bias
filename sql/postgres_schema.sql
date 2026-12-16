@@ -114,6 +114,24 @@ CREATE TABLE IF NOT EXISTS live_coverage (
 CREATE INDEX IF NOT EXISTS live_coverage_by_date
     ON live_coverage (coverage_date DESC, state, disaster_type);
 
+-- Every state-window with news, including windows with no disaster article, which have no
+-- live_coverage row. Daily live news volume is summed from here, not from hazard rows.
+CREATE TABLE IF NOT EXISTS live_baseline (
+    state TEXT NOT NULL CHECK (state ~ '^[A-Z]{2}$'),
+    coverage_date DATE NOT NULL,
+    window_start TIMESTAMPTZ NOT NULL,
+    window_end TIMESTAMPTZ NOT NULL,
+    baseline_article_count BIGINT NOT NULL CHECK (baseline_article_count >= 0),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT live_baseline_window_order CHECK (window_end > window_start),
+    CONSTRAINT live_baseline_date_matches_window CHECK (
+        coverage_date = (window_start AT TIME ZONE 'UTC')::date
+    ),
+    CONSTRAINT live_baseline_key UNIQUE (state, window_start, window_end)
+);
+
+CREATE INDEX IF NOT EXISTS live_baseline_by_date ON live_baseline (coverage_date, state);
+
 CREATE TABLE IF NOT EXISTS coverage_scores (
     state TEXT NOT NULL CHECK (state ~ '^[A-Z]{2}$'),
     county_fips TEXT CHECK (county_fips ~ '^[0-9]{5}$'),

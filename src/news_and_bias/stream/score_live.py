@@ -23,6 +23,7 @@ from news_and_bias.population import population_frame, population_path, read_pop
 from news_and_bias.serving.postgres import connect_postgres, upsert_coverage_scores
 
 UNSCORED_TYPES = ("unmapped_gdelt",)
+LIVE_TARGET = "article_count"
 STATE_DAY_COLUMNS = (
     "state",
     "coverage_date",
@@ -34,29 +35,38 @@ STATE_DAY_SCHEMA = (
     "state string, coverage_date date, disaster_type string, "
     "observed_article_count long, baseline_article_count long"
 )
-# Each window's baseline is repeated on every hazard row of that state and window, so it is
-# taken once per window before summing to the day.
+# The day's news volume is summed from live_baseline, which has every state-window with news,
+# including windows with no disaster article. Hazard counts come only from windows with a stored
+# baseline, so a window whose baseline is missing (say, written before live_baseline existed)
+# is left out of both sides instead of counting as zero news.
 STATE_DAYS_SQL = """
-WITH windows AS (
-    SELECT state, window_start, max(baseline_article_count) AS baseline
-    FROM live_coverage
-    WHERE county_fips IS NULL AND coverage_date = %(day)s
-    GROUP BY state, window_start
-),
-days AS (
-    SELECT state, sum(baseline)::bigint AS baseline_article_count
-    FROM windows
+WITH days AS (
+    SELECT state, sum(baseline_article_count)::bigint AS baseline_article_count
+    FROM live_baseline
+    WHERE coverage_date = %(day)s
     GROUP BY state
 )
 SELECT l.state, l.coverage_date, l.disaster_type,
        sum(l.observed_article_count)::bigint AS observed_article_count,
        d.baseline_article_count
 FROM live_coverage l
-JOIN days d USING (state)
+JOIN live_baseline b
+  ON b.state = l.state AND b.window_start = l.window_start AND b.window_end = l.window_end
+JOIN days d ON d.state = l.state
 WHERE l.county_fips IS NULL AND l.coverage_date = %(day)s
   AND NOT (l.disaster_type = ANY(%(skip)s))
 GROUP BY l.state, l.coverage_date, l.disaster_type, d.baseline_article_count
 """
+
+
+def check_live_target(metadata: dict) -> None:
+    """Live windows only count all-tag articles, so only an article_count model can score them."""
+    target = metadata.get("target", LIVE_TARGET)
+    if target != LIVE_TARGET:
+        raise SystemExit(
+            f"Model {metadata.get('version')} predicts {target}, but live rows only have "
+            f"{LIVE_TARGET}; pass --model with an {LIVE_TARGET} model"
+        )
 
 
 def read_live_state_days(connection, day: date) -> list[dict]:
@@ -81,6 +91,7 @@ def score_day(spark, model, version: str, day: date, population: DataFrame | Non
     scores = score_coverage(
         model,
         state_day_frame(spark, rows),
+        target=LIVE_TARGET,
         source="live",
         model_version=version,
         population=population,
@@ -115,6 +126,7 @@ def main() -> None:
         if model_dir is None:
             raise SystemExit(f"No trained model under {models_root()}; run make train")
         model, metadata = load_model(spark, model_dir)
+        check_live_target(metadata)
         census = args.population or population_path()
         population = None
         if census.is_file():

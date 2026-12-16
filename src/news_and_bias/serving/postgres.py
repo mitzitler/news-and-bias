@@ -81,6 +81,13 @@ LIVE_COLUMNS = (
     "observed_source_count",
     "high_confidence_article_count",
 )
+LIVE_BASELINE_COLUMNS = (
+    "state",
+    "coverage_date",
+    "window_start",
+    "window_end",
+    "baseline_article_count",
+)
 SCORE_COLUMNS = (
     "state",
     "county_fips",
@@ -133,6 +140,12 @@ TABLE_SPECS: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], 
             "window_end",
             "observed_article_count",
         ),
+        {},
+    ),
+    "live_baseline": (
+        LIVE_BASELINE_COLUMNS,
+        ("state", "window_start", "window_end"),
+        LIVE_BASELINE_COLUMNS,
         {},
     ),
     "coverage_scores": (
@@ -446,6 +459,15 @@ def upsert_live_coverage(
 ) -> int:
     # Each stream update replaces its window total, so replaying a batch is safe.
     return _upsert_rows(connection, "live_coverage", rows, batch_size)
+
+
+def upsert_live_baseline(
+    connection: psycopg.Connection,
+    rows: Iterable[Mapping[str, Any] | Any],
+    batch_size: int = 1000,
+) -> int:
+    # One row per state-window, whether or not the window had a disaster article.
+    return _upsert_rows(connection, "live_baseline", rows, batch_size)
 
 
 def upsert_coverage_scores(

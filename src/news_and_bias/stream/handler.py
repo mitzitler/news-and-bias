@@ -18,7 +18,11 @@ from news_and_bias.config import data_root, kafka_bootstrap, kafka_topic_gkg
 from news_and_bias.hazards import gkg_hazards
 from news_and_bias.parsing import disaster_themes, us_states
 from news_and_bias.schemas import GKG_MESSAGE_SCHEMA
-from news_and_bias.serving.postgres import connect_postgres, upsert_live_coverage
+from news_and_bias.serving.postgres import (
+    connect_postgres,
+    upsert_live_baseline,
+    upsert_live_coverage,
+)
 
 BASELINE_METRIC = "__BASELINE__"
 DEFAULT_SHUFFLE_PARTITIONS = 8
@@ -283,6 +287,9 @@ def write_live_batch(
 ) -> int:
     """Persist one micro-batch of window counts to live_coverage via upsert_live_coverage.
 
+    Every window baseline in the batch also goes to live_baseline, including windows with no
+    disaster article, which have no live_coverage row to carry it.
+
     In update mode a micro-batch carries only the aggregates that changed. When a known URL
     gains a hazard tag, the hazard row changes but the window's baseline does not, so the batch
     has no baseline row. The baseline then comes from ``baseline_cache`` (baselines this stream
@@ -323,6 +330,20 @@ def write_live_batch(
         disaster_rows = [_build_live_row(row, known) for row in hazard_rows]
         written = upsert_live_coverage(connection, disaster_rows, batch_size=batch_size)
         if baseline_by_key:
+            upsert_live_baseline(
+                connection,
+                [
+                    {
+                        "state": state,
+                        "coverage_date": window_start.date(),
+                        "window_start": window_start,
+                        "window_end": window_end,
+                        "baseline_article_count": count,
+                    }
+                    for (state, window_start, window_end), count in baseline_by_key.items()
+                ],
+                batch_size=batch_size,
+            )
             # Refresh existing disaster rows if non-disaster baseline articles updated later.
             with connection.cursor() as cursor:
                 cursor.executemany(
