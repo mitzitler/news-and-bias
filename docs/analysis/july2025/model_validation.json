@@ -1,0 +1,164 @@
+{
+  "all_tags": {
+    "version": "20261214T211833Z",
+    "trained_at": "2026-12-14T21:18:33.962160+00:00",
+    "target": "article_count",
+    "family": "poisson",
+    "link": "log",
+    "reg_param": 0.01,
+    "numeric_features": [
+      "log_baseline",
+      "log_damage_usd",
+      "log_deaths",
+      "log_injuries",
+      "log_noaa_events",
+      "noaa_window",
+      "log_population"
+    ],
+    "categorical_features": [
+      "disaster_type"
+    ],
+    "numeric_coefficients": {
+      "log_baseline": 0.8932146648596554,
+      "log_damage_usd": 0.052741942209405535,
+      "log_deaths": 0.016921047492728554,
+      "log_injuries": -0.020119487918727426,
+      "log_noaa_events": 0.2212919278464819,
+      "noaa_window": 0.4334641435020882,
+      "log_population": -0.03369694176315666
+    },
+    "intercept": -3.8290779032436766,
+    "training_rows": 19537,
+    "coverage_date_min": "2025-07-03",
+    "coverage_date_max": "2025-07-31",
+    "disaster_types": [
+      "avalanche",
+      "coastal_hazard",
+      "cold",
+      "debris_flow",
+      "drought",
+      "dust",
+      "earthquake",
+      "flood",
+      "fog",
+      "heat",
+      "heavy_rain",
+      "severe_storm",
+      "tornado",
+      "tropical_storm",
+      "tsunami",
+      "unmapped_gdelt",
+      "volcano",
+      "wildfire",
+      "wind",
+      "winter_storm"
+    ],
+    "holdout_method": "last_dates",
+    "holdout_days": 7,
+    "holdout_start_date": "2025-07-25",
+    "holdout_metrics": {
+      "rows": 4639,
+      "rmse": 141.01960923139072,
+      "mae": 27.686580233356104,
+      "mean_poisson_deviance": 71.96108738066376,
+      "naive_rmse": 141.5631509858537,
+      "naive_mean_poisson_deviance": 76.48310599262591
+    },
+    "holdout_naive_rate": 0.01483716137648993,
+    "in_sample_metrics": {
+      "rows": 19537,
+      "rmse": 111.28674703369103,
+      "mae": 25.170204004607548,
+      "mean_poisson_deviance": 45.602643348338276,
+      "naive_rmse": 127.48186796962212,
+      "naive_mean_poisson_deviance": 70.40464400808128
+    },
+    "in_sample_naive_rate": 0.014755939638226013,
+    "sources": [
+      "2025-07-01_2025-07-31/run-ac4f13c5e9f7482c8d5b5db7ac413002",
+      "co-est2025-alldata.csv"
+    ],
+    "model_code_commit": "49e5aa81eb29f5ee87b9dec7e631d82983276cc8"
+  },
+  "high_confidence": {
+    "version": "20261214T211850Z",
+    "trained_at": "2026-12-14T21:18:51.642445+00:00",
+    "target": "high_confidence_article_count",
+    "family": "poisson",
+    "link": "log",
+    "reg_param": 0.01,
+    "numeric_features": [
+      "log_baseline",
+      "log_damage_usd",
+      "log_deaths",
+      "log_injuries",
+      "log_noaa_events",
+      "noaa_window",
+      "log_population"
+    ],
+    "categorical_features": [
+      "disaster_type"
+    ],
+    "numeric_coefficients": {
+      "log_baseline": 0.8862396040177611,
+      "log_damage_usd": 0.054665972986798296,
+      "log_deaths": 0.015504161777118866,
+      "log_injuries": -0.019412704633376906,
+      "log_noaa_events": 0.22239423367822114,
+      "noaa_window": 0.47015276446484644,
+      "log_population": -0.019373327788812632
+    },
+    "intercept": -3.938567736888558,
+    "training_rows": 19537,
+    "coverage_date_min": "2025-07-03",
+    "coverage_date_max": "2025-07-31",
+    "disaster_types": [
+      "avalanche",
+      "coastal_hazard",
+      "cold",
+      "debris_flow",
+      "drought",
+      "dust",
+      "earthquake",
+      "flood",
+      "fog",
+      "heat",
+      "heavy_rain",
+      "severe_storm",
+      "tornado",
+      "tropical_storm",
+      "tsunami",
+      "unmapped_gdelt",
+      "volcano",
+      "wildfire",
+      "wind",
+      "winter_storm"
+    ],
+    "holdout_method": "last_dates",
+    "holdout_days": 7,
+    "holdout_start_date": "2025-07-25",
+    "holdout_metrics": {
+      "rows": 4639,
+      "rmse": 138.55789452459723,
+      "mae": 26.43337656282659,
+      "mean_poisson_deviance": 71.48412311194902,
+      "naive_rmse": 138.32092239755372,
+      "naive_mean_poisson_deviance": 75.20658846121265
+    },
+    "holdout_naive_rate": 0.013935065905694231,
+    "in_sample_metrics": {
+      "rows": 19537,
+      "rmse": 110.21056673892426,
+      "mae": 24.159831317449154,
+      "mean_poisson_deviance": 44.95250118617286,
+      "naive_rmse": 126.11321412774248,
+      "naive_mean_poisson_deviance": 71.15035645679079
+    },
+    "in_sample_naive_rate": 0.013753303039671476,
+    "sources": [
+      "2025-07-01_2025-07-31/run-ac4f13c5e9f7482c8d5b5db7ac413002",
+      "co-est2025-alldata.csv"
+    ],
+    "model_code_commit": "49e5aa81eb29f5ee87b9dec7e631d82983276cc8"
+  }
+}

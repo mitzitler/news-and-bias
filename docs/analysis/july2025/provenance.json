@@ -1,7 +1,7 @@
 {
-  "pipeline_base_commit": "923d01a5016cdb809adb27450b6b4e55e4298b09",
+  "pipeline_base_commit": "b21b98a6128fa085ec1a451af78dbc0486618cb2",
   "machine": "Apple M1 Pro; 16 GiB RAM; 8 logical CPUs; macOS 26.5.1",
-  "measurement_date": "2026-12-10",
+  "measurement_date": "2026-12-14",
   "noaa_file": "StormEvents_details-ftp_v1.0_d2025_c20261119.csv.gz",
   "noaa_sha256": "dfa4627401446932774886035c4921f339ca74fe69d505bed319751553d739b9",
   "noaa_url": "https://www.ncei.noaa.gov/pub/data/swdi/stormevents/csvfiles/StormEvents_details-ftp_v1.0_d2025_c20261119.csv.gz",
@@ -11,18 +11,22 @@
   "gkg_member_uncompressed_bytes_from_zip_metadata": 68437115359,
   "source_sha256": {
     "src/news_and_bias/batch/clean.py": "03edd78054e8b4b0ec2da6af1db476733652503c995be1c8a89a3eddaec42694",
-    "src/news_and_bias/batch/join.py": "5daa208b7f110b3236be494618fb62c643f18b21465243365545680db21e6ef7",
     "src/news_and_bias/parsing.py": "67b79a4e7022de2ce8c9572739ab8512528a089844b0f68f0eb822b7886bd503",
-    "src/news_and_bias/hazards.py": "c94e896ad1c1b21de9a83865f105a436fcbe748b04d3d3cbcdf2365ea0c386ae",
-    "src/news_and_bias/batch/findings.py": "c80b71cf6de30fffa21682dfc01063404980a49d5e3ea8eb37eb8de2367dd140"
+    "src/news_and_bias/hazards.py": "9f9985679d2369514b6fe3d493c406609cdca777ffe9d07a222604565aaf6ef5",
+    "src/news_and_bias/batch/findings.py": "c80b71cf6de30fffa21682dfc01063404980a49d5e3ea8eb37eb8de2367dd140",
+    "src/news_and_bias/batch/join.py": "26e58690df3bf1e6454dea74f4515f9a65aa3e27387963f3f7ba1fbc685e51cc",
+    "src/news_and_bias/tag_confidence.py": "f3cf22c1b27a774ee100ad4bc6c80185abf9f18ac9f280cc1fd7498f42f5da51"
   },
   "measurement_notes": [
-    "Each timing is one sequential local run, with two Spark execution threads, 4g heap and eight shuffle partitions.",
-    "Each clean stage also processes the same annual NOAA input.",
-    "OS caches and other system activity are uncontrolled; no full-year or cluster speedup claim.",
-    "The dirty flags reflect report-development changes while timings ran; clean.py, join.py and parsing.py match the cited pipeline base.",
-    "Raw downloads reuse 1,440 prior July 5-19 archives. Download time is not a fresh-ingestion benchmark.",
-    "105 archive slots (July 1: 96; July 2: 9) returned HTTP 404 after retry. No missing news counts were synthesized.",
-    "ZIP member sizes are metadata totals, not measured memory use. Raw files are not committed."
-  ]
+    "December 14 clean uses current dev b21b98a; join uses dashboard integration a89060e (PR #20) to include baseline/. Both include the merged hazard and confidence work.",
+    "Cached raw inputs are reused without overwriting the original outputs. The 105 missing slots were not retried in this refresh; July 1 has none and July 2 has 87/96.",
+    "Fresh local stage timings include startup and uncontrolled concurrent test activity; they are not a cluster speedup benchmark. The notebook input-size chart retains the separately labelled December 10 benchmarks.",
+    "State and county outputs overlap; never sum both. High-confidence counts are a heuristic subset, not human-verified matches."
+  ],
+  "join_commit": "a89060e70766fd7f424c09a5b1d8399fc186e342",
+  "refresh_measurements": {
+    "clean_seconds": 403.11,
+    "join_seconds": 46.139
+  },
+  "historical_benchmark_date": "2026-12-10"
 }

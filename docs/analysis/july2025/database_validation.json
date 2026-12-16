@@ -1,16 +1,33 @@
 {
-  "run_name": "run-62d6ec2b3d5a4798ba7b5416890669d6",
-  "daily_rows": 96531,
-  "daily_county_rows": 76953,
-  "followup_rows": 75165,
-  "followup_county_rows": 51870,
-  "all_geography_onset_cohorts": 5011,
-  "postgres": "PostgreSQL 16: two complete loads; exact row counts preserved after replay",
+  "run_name": "run-ac4f13c5e9f7482c8d5b5db7ac413002",
+  "tables": {
+    "daily": {
+      "rows": 92158,
+      "county_rows": 71884,
+      "non_null_county_names": 65383
+    },
+    "followup": {
+      "rows": 69285,
+      "county_rows": 49050,
+      "non_null_county_names": 49050
+    },
+    "baseline": {
+      "rows": 66495,
+      "county_rows": 64965
+    }
+  },
   "checks": [
-    "five-digit county FIPS retained",
-    "hazard counts do not exceed news baselines",
-    "incomplete days retain null counts and baselines",
-    "every onset/geography/hazard cohort has exactly 15 distinct lags 0-14",
-    "Postgres exact row counts and replay"
-  ]
+    "unique keys in all three tables",
+    "county FIPS and names retained",
+    "severe_storm replaces old storm keys",
+    "confidence counts populated and bounded by observed counts",
+    "missing days remain null",
+    "baseline range and completeness",
+    "15 distinct correctly dated lags per onset",
+    "Postgres 16: all three tables retain exact counts after two loads",
+    "combined baseline/Census schema initializes twice",
+    "per-capita view preserves every row; all state rows have population"
+  ],
+  "onset_cohorts": 4619,
+  "population_rows": 19170
 }

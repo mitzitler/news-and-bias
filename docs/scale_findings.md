@@ -1,45 +1,73 @@
-# July 2025 scale run and coverage findings
+# July 2025 refresh: mapping, confidence, and serving data
 
-Bundle 6 extends the historical sample to all July 2025 NOAA onsets, with GDELT
-archives requested through August 14 for days 0–14 of follow-up. It is a measured
-local run, not a full-year or multi-node benchmark. The executed notebook is
-[`notebooks/scale_findings.ipynb`](../notebooks/scale_findings.ipynb).
+Refreshed December 14, 2026 for July 1–31 NOAA onsets and news through August 14.
+The executed [findings notebook](../notebooks/scale_findings.ipynb) now compares
+all-tag and high-confidence coverage with the same all-news denominator. These
+are candidate coverage measures, not proof of reporting bias.
 
-## Measured result, December 10
+## Updated handoff
 
-- 4,215 of 4,320 requested GKG archives: **20.61 GiB compressed**, with **63.74 GiB**
-  of GKG member content reported by ZIP metadata. July 1 has no files and July 2 has
-  87 of 96; the missing 105 slots returned HTTP 404 after retry.
-- The full clean stage took **327.019 seconds**; the July join took **26.162 seconds**.
-  One-day and seven-day clean stages took 28.143 and 66.198 seconds, respectively.
-- Output: **96,531 daily rows** (19,578 state / 76,953 county) and **75,165 follow-up
-  rows** (23,295 state / 51,870 county). All 5,011 onset/geography/hazard cohorts have
-  exactly 15 distinct lags. Both full Postgres loads preserved these counts after replay.
-- Period comparisons use **29 complete July dates**. Follow-up curves use **1,443 of
-  1,553 state onset cohorts** with complete usable windows.
-- Among 47 flood states meeting the notebook's baseline-volume screen, all-tag
-  coverage share ranges from **1.81% (Nevada)** to **26.86% (Texas)**. Across 294
-  complete flood cohorts, mean share is **9.14% on day 0** and **4.62% on day 14**.
-  These are candidate-coverage differences, not proof of bias or a causal decay rate.
+[Download the refreshed ZIP from team Drive](https://drive.google.com/file/d/1bwozk8W9ZwvUH0q5BiVQHHbYCfcT5YPA/view?usp=drivesdk).
+Extract it first; its README includes loading and retraining commands. The file checksum
+and Drive location are recorded in `docs/analysis/july2025/handoff.json`.
 
-The exact run, source checksums, date inventory, timing records, and database checks
-are saved alongside the aggregate snapshots. The notebook's 16 cells were executed
-successfully, and all five PNG charts were visually inspected. The full local test
-suite passed **52 tests**, including the PostgreSQL integration tests; Ruff lint
-and format checks also passed.
+- Run: `run-ac4f13c5e9f7482c8d5b5db7ac413002`.
+- `daily/`: **92,158 rows**, including **71,884 county rows**.
+- `followup/`: **69,285 rows**, including **49,050 county rows**; all **4,619**
+  geography/hazard/onset cohorts contain exactly 15 distinct lags.
+- `baseline/`: **66,495 rows**, including **64,965 county rows**. This is independent
+  all-news volume, rather than baselines reconstructed from sparse hazard rows.
+- `severe_storm` replaces the three old storm keys. Confidence counts are populated
+  wherever news is observed and never exceed the corresponding observed count.
+- All three tables retain their exact row counts after two PostgreSQL 16 loads.
+  County FIPS and available NOAA county names are preserved. Census per-capita
+  views retain every row, and all state rows match population estimates.
 
-## Read or rerun the report
+The cached input inventory is unchanged: **4,215 of 4,320** expected archives,
+**20.61 GiB compressed**. The 105 gaps were not retried during this refresh:
+July 1 has no files and July 2 has 87/96. No missing counts were fabricated.
+Period comparisons use **29 complete dates**. Follow-up curves use **1,248 of
+1,349 state onset cohorts** with complete usable windows.
 
-The notebook reads the small aggregate JSON snapshots in `docs/analysis/july2025/`.
-It needs pandas and matplotlib, but not Spark, Postgres, credentials, or raw archives.
-Run it from the repository root or `notebooks/` after `uv sync`. Its saved outputs
-and PNG/PDF charts under `docs/analysis/july2025/charts/` can be used in slides.
+Cleaning used `dev` commit `b21b98a`; the join used integration commit `a89060e`
+([PR #20](https://github.com/mitzitler/news-and-bias/pull/20)), which combines the
+dashboard's baseline exporter with current dev, Census, and streaming changes.
+The clean and join stages took **403.110 s** and **46.139 s** locally. Other tests
+ran concurrently; these timings are not controlled performance comparisons.
+The notebook's input-size chart remains explicitly labelled as the **December 10**
+benchmark. Exact hashes, measurements and validation are in the JSON snapshots.
 
-The snapshots are descriptive all-tag coverage measures. They are **not confirmed
-bias scores**. Bundle 8's confidence counts are not populated on the measured dev
-revision; rerun the join and summary after that work merges before using a
-high-confidence headline. No model predictions or population normalization are
-invented here.
+## Model validation for Henry
+
+Tested PR #15 at `49e5aa8` on this new run, using Census population and hazard
+categories, with state one-hot omitted. Both targets used **19,537 complete state
+rows**, with **4,639 rows on July 25–31** held out. The comparator was fitted on
+training dates only.
+
+| Target | Holdout RMSE | Comparator RMSE | Poisson deviance | Comparator deviance |
+| --- | ---: | ---: | ---: | ---: |
+| All tags | 141.020 | 141.563 | 71.961 | 76.483 |
+| High confidence | 138.558 | 138.321 | 71.484 | 75.207 |
+
+The gain is modest and metric-dependent: the confidence model's RMSE is slightly
+worse than its comparator even though deviance improves. Coefficients, counts and
+both fitted benchmark rates are saved in `model_validation.json`. Injuries and
+population still have small negative coefficients; coefficients are not causal
+estimates. Spark used its Quasi-Newton fallback after singular-covariance warnings;
+training completed and reported finite metrics.
+
+The holdout separates dates, **not disaster cohorts**. Features include same-day
+news volume and retrospective NOAA impact, so this is a conditional expected-coverage
+model, not a forecast that can run before those inputs exist. Henry owns the model;
+these are reproducible validation runs, not a separate replacement implementation.
+
+## Read the report
+
+The notebook reads bounded JSON aggregates in `docs/analysis/july2025/` and needs
+pandas and matplotlib. It runs without raw archives, Spark, Postgres, or credentials.
+PNG/PDF plots are under `docs/analysis/july2025/charts/`. The added confidence chart
+uses identical denominators for both counts. Neither these shares nor the new
+tag-confidence score is a harm-normalized or independently validated bias score.
 
 ## Reproduce the raw-to-summary run
 
@@ -49,7 +77,7 @@ your Spark version and set `JAVA_HOME` if necessary. This run used Java 21,
 Python 3.12, and Spark 4.3; exact measured versions and commits are in the snapshot.
 
 ```bash
-export DATA_ROOT="$PWD/data/scale_july2025"
+export DATA_ROOT="$PWD/data/july_refresh"
 uv run python scripts/run_scale_pipeline.py --stage backfill \
   --data-root "$DATA_ROOT" --start 2025-07-01 --end 2025-07-31
 uv run python scripts/run_scale_pipeline.py --stage clean \
@@ -125,7 +153,9 @@ null counts on incomplete dates. Its driver collects only bounded aggregate tabl
 Tests cover sparse denominators, missing days, geography overlap, confidence nulls,
 complete follow-up cohorts, and bounded exports.
 
-To serve a newly generated run, use the existing shared loader:
+To serve this run, use the baseline-aware loader from PR #20 (or dev after that
+integration merges). Extract the ZIP and preserve the date-range parent directory
+so the model loader can identify whole-snapshot replacement bounds:
 
 ```bash
 make load-batch ARGS="--input $RUN --start 2025-07-01 --end 2025-07-31"
