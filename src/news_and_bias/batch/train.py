@@ -362,7 +362,7 @@ def load_model(spark: SparkSession, model_dir: str) -> tuple[PipelineModel, dict
 def load_latest_model(
     spark: SparkSession, root: str | None = None
 ) -> tuple[PipelineModel, dict[str, Any]]:
-    """Used by the stream job to score live state-days with the newest batch model."""
+    """The newest complete batch model and its metadata; raises if none has been trained."""
     model_dir = latest_model_dir(spark, root)
     if model_dir is None:
         raise FileNotFoundError(f"No trained model under {models_root(root)}; run make train")

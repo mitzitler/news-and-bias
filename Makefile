@@ -1,4 +1,4 @@
-.PHONY: help up down poll stream backfill clean-data join train dashboard postgres-init load-historical seed-dashboard audit-tags test test-serving lint fmt population
+.PHONY: help up down poll stream backfill clean-data join train score-live dashboard postgres-init load-historical seed-dashboard audit-tags test test-serving lint fmt population
 
 PYTHON ?= $(if $(shell command -v uv 2>/dev/null),uv run python,.venv/bin/python)
 
@@ -32,6 +32,9 @@ load-batch:  ## Load a complete batch range into the Bundle 1 serving tables
 
 train:  ## Batch layer: train and save the model
 	uv run python -m news_and_bias.batch.train $(ARGS)
+
+score-live:  ## Speed layer: score today's live coverage with the newest model (ARGS="--every 900")
+	uv run python -m news_and_bias.stream.score_live $(ARGS)
 
 dashboard:  ## Serving layer: run the Streamlit dashboard
 	uv run streamlit run dashboard/app.py --server.headless true

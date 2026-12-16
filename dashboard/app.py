@@ -885,8 +885,8 @@ def live_panel() -> None:
     scores = dd.live_scores(load_scores(today - timedelta(days=1), today))
     if scores.empty:
         st.markdown(
-            '<p class="dek">No model scores yet. Once the coverage model (bundle 5) runs, this '
-            "compares today's coverage with what it predicted.</p>",
+            '<p class="dek">No live model scores yet. Once <code>make score-live</code> runs, '
+            "this compares today's coverage with what the model predicted.</p>",
             unsafe_allow_html=True,
         )
     else:

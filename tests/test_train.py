@@ -285,6 +285,28 @@ def test_historical_scores_round_trip_through_postgres(spark, tmp_path):
             connection.rollback()
 
 
+def test_live_state_days_score_as_live_rows(spark, tmp_path):
+    from news_and_bias.stream.score_live import state_day_frame
+
+    daily = spark.createDataFrame(synthetic_daily(n_days=10), DAILY_SCHEMA)
+    _, model, metadata = train_model(daily, str(tmp_path / "models"), holdout_days=0)
+    rows = [
+        {
+            "state": "TX",
+            "coverage_date": date(2030, 1, 15),
+            "disaster_type": "flood",
+            "observed_article_count": 12,
+            "baseline_article_count": 3_000,
+        }
+    ]
+    [score] = score_coverage(
+        model, state_day_frame(spark, rows), source="live", model_version=metadata["version"]
+    ).collect()
+    assert score.source == "live" and score.county_fips is None
+    assert score.observed_article_count == 12 and score.baseline_article_count == 3_000
+    assert score.predicted_article_count > 0
+
+
 def test_holdout_comparator_keeps_the_training_rate(spark):
     train = spark.createDataFrame([(10.0, 100.0)], "label double, baseline_article_count double")
     test = spark.createDataFrame(

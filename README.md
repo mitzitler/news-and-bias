@@ -195,10 +195,15 @@ puts hazards it never saw into an "unseen" bucket.
 
 The metadata file is written last, so `load_latest_model()` skips interrupted runs. Model files
 are read and written through Hadoop's FileSystem, so `DATA_ROOT` can be local, `hdfs://` or
-`gs://`. The stream job can call `load_latest_model(spark)` and
-`score_coverage(model, rows, source="live", model_version=..., population=...)` to produce
-`coverage_scores` rows. Historical scores report the complete-day count as
-`observed_article_count`, which stays null for incomplete days.
+`gs://`. Historical scores report the complete-day count as `observed_article_count`, which
+stays null for incomplete days.
+
+`make score-live` scores today's live coverage: it sums the stream's 15-minute `live_coverage`
+windows to state-day rows per hazard (each window's baseline counted once), scores them with the
+newest model and the `make population` Census file, and upserts `source='live'` rows into
+`coverage_scores` for the dashboard's Model check. `ARGS="--every 900"` rescores every 15 minutes
+while the stream runs; `--model` and `--population` override the defaults. `unmapped_gdelt` rows
+are skipped because that tag has no NOAA hazard.
 
 **Reading live scores.** Live rows have no NOAA record yet, so they are scored as having no
 confirmed impact. The prediction is a full-day count, while a live row is a running window, so
