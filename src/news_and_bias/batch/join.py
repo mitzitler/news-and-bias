@@ -1,7 +1,9 @@
 """Compare NOAA events with daily and follow-up news coverage."""
 
 import os
+import re
 import sys
+from argparse import ArgumentTypeError
 from datetime import timedelta
 from uuid import uuid4
 
@@ -10,7 +12,7 @@ from pyspark.sql import functions as F
 from pyspark.sql import types as T
 
 from news_and_bias.batch.clean import county_articles
-from news_and_bias.config import FOLLOWUP_DAYS, data_root, date_range_arguments
+from news_and_bias.config import FOLLOWUP_DAYS, data_root, date_range_parser, parse_date_range
 from news_and_bias.hazards import NOAA_HAZARDS, gkg_hazards
 from news_and_bias.tag_confidence import high_confidence_hazards
 
@@ -231,8 +233,26 @@ def write_coverage_outputs(
         )
 
 
+def run_id(value: str) -> str:
+    """A run folder name that cannot escape the date-range directory."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value):
+        raise ArgumentTypeError("use 1-64 letters, digits, '-' or '_'")
+    return value
+
+
+def parse_args(argv: list[str] | None = None):
+    parser = date_range_parser(__doc__)
+    parser.add_argument(
+        "--run-id",
+        type=run_id,
+        help="Write run-<id> instead of a random id, so a caller knows the exact output",
+    )
+    return parse_date_range(parser, argv)
+
+
 def main() -> None:
-    start, end = date_range_arguments(__doc__)
+    args = parse_args()
+    start, end = args.start, args.end
     root = data_root()
     os.environ.setdefault("PYSPARK_PYTHON", sys.executable)
     spark = (
@@ -253,7 +273,7 @@ def main() -> None:
         )
         articles = spark.read.parquet(f"{root}/clean/gdelt_disasters").where(followup)
         archive_days = spark.read.parquet(f"{root}/clean/gdelt_days").where(followup)
-        output = f"{root}/curated/disaster_coverage/{start}_{end}/run-{uuid4().hex}"
+        output = f"{root}/curated/disaster_coverage/{start}_{end}/run-{args.run_id or uuid4().hex}"
         daily_outputs, followup_outputs, baseline_outputs, cached = [], [], [], []
         for county in (False, True):
             noaa = aggregate_noaa(events.where(recent), county=county).cache()

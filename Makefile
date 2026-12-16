@@ -37,7 +37,9 @@ train:  ## Batch layer: train and save the model
 # `make -j2 batch` runs load and train side by side. The single-step targets above are unchanged.
 .PHONY: batch batch-range batch-backfill batch-clean batch-join batch-load batch-train
 RANGE = --start $(START) --end $(END)
-RUNS = "$$(uv run python -c 'from news_and_bias.config import data_root; print(data_root())')/curated/disaster_coverage/$(START)_$(END)"
+# One id per make call, made on first use, so join writes run-$(RUN_ID) and load reads that run.
+RUN_ID = $(eval RUN_ID := $(shell python3 -c 'import uuid; print(uuid.uuid4().hex)'))$(RUN_ID)
+RUN_DIR = "$$(uv run python -c 'from news_and_bias.config import data_root; print(data_root())')/curated/disaster_coverage/$(START)_$(END)/run-$(RUN_ID)"
 
 batch: batch-load batch-train  ## Batch layer: backfill, clean, join, then load + train (START=… END=…)
 
@@ -51,11 +53,11 @@ batch-clean: batch-backfill
 	uv run python -m news_and_bias.batch.clean
 
 batch-join: batch-clean
-	uv run python -m news_and_bias.batch.join $(RANGE)
+	uv run python -m news_and_bias.batch.join $(RANGE) --run-id $(RUN_ID)
 
 batch-load: batch-join
 	uv run python -m news_and_bias.serving.postgres load-historical --require-range $(RANGE) \
-		--input "$$(ls -td $(RUNS)/run-*/ | head -1)"
+		--input $(RUN_DIR)
 
 batch-train: batch-join population
 	uv run python -m news_and_bias.batch.train
